@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { eventToAccelerator } from "../accelerators";
+import { useI18n } from "../i18n/context";
+import { localizedProfileName } from "../profiles";
 import type { HotkeyAction, HotkeyBinding, RuntimeState } from "../types";
 
 type Props = {
@@ -7,19 +10,43 @@ type Props = {
 };
 
 export default function KeybindingsView({ state, onSave }: Props) {
+  const { t } = useI18n();
   const [recordingId, setRecordingId] = useState<string | null>(null);
+  const stateRef = useRef(state);
+  const onSaveRef = useRef(onSave);
+  stateRef.current = state;
+  onSaveRef.current = onSave;
+
+  useEffect(() => {
+    if (!recordingId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setRecordingId(null);
+        return;
+      }
+      const accelerator = eventToAccelerator(event);
+      if (!accelerator) return;
+      event.preventDefault();
+      const hotkeys = stateRef.current.config.hotkeys.map((binding) =>
+        binding.id === recordingId ? { ...binding, accelerator } : binding,
+      );
+      void onSaveRef.current(hotkeys);
+      setRecordingId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [recordingId]);
 
   const update = async (id: string, patch: Partial<HotkeyBinding>) => {
     await onSave(
-      state.config.hotkeys.map((binding) =>
-        binding.id === id ? { ...binding, ...patch } : binding,
-      ),
+      state.config.hotkeys.map((binding) => (binding.id === id ? { ...binding, ...patch } : binding)),
     );
   };
 
   const addBinding = async () => {
     const binding: HotkeyBinding = {
-      id: `hk-${Date.now()}`,
+      id: `hk-${crypto.randomUUID()}`,
       accelerator: "",
       action: { type: "resetDefault" },
     };
@@ -29,75 +56,47 @@ export default function KeybindingsView({ state, onSave }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-lg font-semibold">Global keybindings</h2>
-          <p className="text-sm text-slate-400">
-            Shortcuts work even when ChromaShift is in the tray. Click Record, then press the combo.
-          </p>
-        </div>
-        <button
-          className="rounded-xl bg-teal-400 px-3 py-2 text-sm font-medium text-slate-950"
-          onClick={() => void addBinding()}
-        >
-          Add shortcut
+      <div className="flex justify-end">
+        <button type="button" className="ios-pill" onClick={() => void addBinding()}>
+          {t("hotkeys.add")}
         </button>
       </div>
-
-      <div className="space-y-2">
+      <div className="space-y-3">
         {state.config.hotkeys.map((binding) => (
-          <div
-            key={binding.id}
-            className="grid grid-cols-[180px_1fr_auto_auto] items-center gap-3 rounded-2xl border border-[#232836] bg-[#10141c] px-4 py-3"
-          >
+          <div key={binding.id} className="ios-card grid grid-cols-[180px_minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-3">
             <button
-              className={`rounded-xl border px-3 py-2 text-left font-mono text-sm ${
+              type="button"
+              className={`rounded-xl border px-3 py-2 text-left font-mono text-[14px] ${
                 recordingId === binding.id
-                  ? "border-teal-400 text-teal-300"
-                  : "border-[#232836] text-slate-200"
+                  ? "border-[var(--tint)] text-[var(--tint)]"
+                  : "border-transparent bg-[var(--fill)]"
               }`}
               onClick={() => setRecordingId(binding.id)}
-              onKeyDown={(event) => {
-                if (recordingId !== binding.id) return;
-                event.preventDefault();
-                const accelerator = eventToAccelerator(event.nativeEvent);
-                if (!accelerator) return;
-                void update(binding.id, { accelerator });
-                setRecordingId(null);
-              }}
             >
-              {recordingId === binding.id
-                ? "Press keys…"
-                : binding.accelerator || "Unassigned"}
+              {recordingId === binding.id ? t("hotkeys.press") : binding.accelerator || t("hotkeys.unassigned")}
             </button>
             <select
-              className="rounded-xl border border-[#232836] bg-[#0b0d12] px-3 py-2 text-sm"
+              className="ios-field"
               value={actionValue(binding.action)}
-              onChange={(event) =>
-                void update(binding.id, { action: parseAction(event.target.value) })
-              }
+              onChange={(event) => void update(binding.id, { action: parseAction(event.target.value) })}
             >
-              <option value="resetDefault">Reset to Default</option>
-              <option value="toggleAutoSwitch">Pause / resume auto-switch</option>
+              <option value="resetDefault">{t("hotkeys.reset")}</option>
+              <option value="toggleAutoSwitch">{t("hotkeys.toggle")}</option>
               {state.config.profiles.map((profile) => (
                 <option key={profile.id} value={`profile:${profile.id}`}>
-                  Activate {profile.name}
+                  {t("hotkeys.activate", { name: localizedProfileName(profile, t) })}
                 </option>
               ))}
             </select>
-            <button
-              className="text-xs text-teal-300"
-              onClick={() => setRecordingId(binding.id)}
-            >
-              Record
+            <button type="button" className="ios-text-button" onClick={() => setRecordingId(binding.id)}>
+              {t("hotkeys.record")}
             </button>
             <button
-              className="text-xs text-rose-300"
-              onClick={() =>
-                void onSave(state.config.hotkeys.filter((item) => item.id !== binding.id))
-              }
+              type="button"
+              className="ios-text-button danger"
+              onClick={() => void onSave(state.config.hotkeys.filter((item) => item.id !== binding.id))}
             >
-              Remove
+              {t("hotkeys.remove")}
             </button>
           </div>
         ))}
@@ -117,25 +116,4 @@ function parseAction(value: string): HotkeyAction {
   }
   if (value === "toggleAutoSwitch") return { type: "toggleAutoSwitch" };
   return { type: "resetDefault" };
-}
-
-function eventToAccelerator(event: KeyboardEvent): string | null {
-  const key = normalizeKey(event);
-  if (!key) return null;
-  const parts: string[] = [];
-  if (event.ctrlKey) parts.push("Ctrl");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-  if (event.metaKey) parts.push("Win");
-  if (["Ctrl", "Alt", "Shift", "Win"].includes(key)) return null;
-  parts.push(key);
-  return parts.join("+");
-}
-
-function normalizeKey(event: KeyboardEvent): string | null {
-  if (event.key === " ") return "Space";
-  if (event.key.length === 1) return event.key.toUpperCase();
-  if (/^F\d{1,2}$/.test(event.key)) return event.key;
-  if (event.key.startsWith("Arrow")) return event.key.replace("Arrow", "");
-  return event.key;
 }

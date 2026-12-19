@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ChromaShift",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.chromashift.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -23,7 +23,7 @@
         "center": true,
         "visible": true,
         "decorations": true,
-        "backgroundColor": "#202020"
+        "backgroundColor": "#000000"
       }
     ],
     "security": {
@@ -36,8 +36,8 @@
     "publisher": "ChromaShift",
     "copyright": "Copyright © ChromaShift",
     "category": "Utility",
-    "shortDescription": "Per-application desktop color profiles",
-    "longDescription": "ChromaShift applies gamma, color temperature, and GPU vibrance profiles automatically for the active Windows application, or on demand with global hotkeys.",
+    "shortDescription": "Per-application desktop color for Windows",
+    "longDescription": "ChromaShift applies brightness, contrast, gamma, color temperature, and GPU saturation for the active Windows application. Colors can be set directly on an app or with profiles and hotkeys. The interface is available in Spanish and English.",
     "createUpdaterArtifacts": false,
     "icon": [
       "icons/32x32.png",

@@ -1,13 +1,16 @@
 import { useEffect, useRef } from "react";
 import type { ColorAdjustments } from "../types";
 import { curvePreview } from "../api";
+import { useI18n } from "../i18n/context";
 
 type Props = {
   adjustments: ColorAdjustments;
+  theme: "dark" | "light";
 };
 
-export default function CurvePreview({ adjustments }: Props) {
+export default function CurvePreview({ adjustments, theme }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { t } = useI18n();
 
   useEffect(() => {
     let cancelled = false;
@@ -20,10 +23,9 @@ export default function CurvePreview({ adjustments }: Props) {
       const width = canvas.width;
       const height = canvas.height;
       ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = "#0f131b";
+      ctx.fillStyle = theme === "light" ? "#ffffff" : "#141416";
       ctx.fillRect(0, 0, width, height);
-
-      ctx.strokeStyle = "#232836";
+      ctx.strokeStyle = theme === "light" ? "rgba(60,60,67,0.16)" : "rgba(84,84,88,0.45)";
       ctx.lineWidth = 1;
       for (let i = 1; i < 4; i += 1) {
         const x = (width / 4) * i;
@@ -37,11 +39,11 @@ export default function CurvePreview({ adjustments }: Props) {
         ctx.lineTo(width, y);
         ctx.stroke();
       }
-
-      const colors = ["#fb7185", "#3ee0c4", "#60a5fa"];
+      const colors = ["#ff453a", "#32d74b", "#0a84ff"];
       colors.forEach((color, channel) => {
         ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = "round";
         ctx.beginPath();
         points.forEach((point, index) => {
           const x = (index / 255) * width;
@@ -64,28 +66,19 @@ export default function CurvePreview({ adjustments }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [adjustments]);
+  }, [adjustments, theme]);
 
   return (
-    <div className="rounded-2xl border border-[#232836] bg-[#10141c] p-4">
+    <div className="ios-card p-4">
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-medium text-slate-200">LUT curve preview</h3>
-        <div className="flex gap-3 text-[11px] text-slate-400">
-          <span className="text-rose-400">R</span>
-          <span className="text-teal-300">G</span>
-          <span className="text-blue-400">B</span>
+        <h3 className="text-[15px] font-semibold">{t("color.curve")}</h3>
+        <div className="flex gap-3 text-[11px] font-semibold text-[var(--secondary)]">
+          <span className="text-[#ff453a]">R</span>
+          <span className="text-[#32d74b]">G</span>
+          <span className="text-[#0a84ff]">B</span>
         </div>
       </div>
-      <canvas ref={canvasRef} width={520} height={220} className="h-[220px] w-full rounded-xl" />
-      <div className="mt-3 grid grid-cols-8 gap-1">
-        {swatches(adjustments).map((color) => (
-          <div
-            key={color}
-            className="h-7 rounded-md border border-white/5"
-            style={{ background: color }}
-          />
-        ))}
-      </div>
+      <canvas ref={canvasRef} width={560} height={180} className="h-[180px] w-full rounded-2xl" />
     </div>
   );
 }
@@ -93,22 +86,8 @@ export default function CurvePreview({ adjustments }: Props) {
 function fallbackCurve(adjustments: ColorAdjustments): [number, number, number][] {
   return Array.from({ length: 256 }, (_, index) => {
     const x = index / 255;
-    const y = Math.min(
-      1,
-      Math.max(0, ((x - 0.5) * adjustments.contrast + 0.5) * adjustments.brightness),
-    );
+    const y = Math.min(1, Math.max(0, ((x - 0.5) * adjustments.contrast + 0.5) * adjustments.brightness));
     const g = Math.pow(y, 1 / Math.max(adjustments.gamma, 0.05));
     return [g, g, g];
-  });
-}
-
-function swatches(adjustments: ColorAdjustments): string[] {
-  const warmth = (6500 - adjustments.temperature) / 5500;
-  return Array.from({ length: 8 }, (_, index) => {
-    const base = 30 + index * 28;
-    const r = Math.min(255, Math.max(0, base + warmth * 40));
-    const g = Math.min(255, Math.max(0, base * adjustments.brightness));
-    const b = Math.min(255, Math.max(0, base - warmth * 50));
-    return `rgb(${r}, ${g}, ${b})`;
   });
 }

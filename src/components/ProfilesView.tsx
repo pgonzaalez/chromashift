@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import type { ColorAdjustments, ColorProfile, RuntimeState } from "../types";
-import { DEFAULT_ADJUSTMENTS } from "../types";
+import { useI18n } from "../i18n/context";
+import { localizedProfileName, profileNameFromEditor } from "../profiles";
+import { DEFAULT_ADJUSTMENTS, type ColorAdjustments, type ColorProfile, type RuntimeState } from "../types";
+import ColorControls from "./ColorControls";
 import CurvePreview from "./CurvePreview";
-import SliderField from "./SliderField";
 
 type Props = {
   state: RuntimeState;
@@ -12,14 +13,11 @@ type Props = {
   onEndPreview: () => Promise<void>;
 };
 
-export default function ProfilesView({
-  state,
-  onSave,
-  onApply,
-  onPreview,
-  onEndPreview,
-}: Props) {
-  const [selectedId, setSelectedId] = useState(state.activeProfileId);
+export default function ProfilesView({ state, onSave, onApply, onPreview, onEndPreview }: Props) {
+  const { t } = useI18n();
+  const [selectedId, setSelectedId] = useState(
+    state.activeProfileId || state.config.profiles[0]?.id || "default",
+  );
   const selected = useMemo(
     () =>
       state.config.profiles.find((profile) => profile.id === selectedId) ??
@@ -41,13 +39,6 @@ export default function ProfilesView({
     void onPreview(next);
   };
 
-  const resetDraft = () => {
-    if (!editing) return;
-    const next = { ...editing, ...DEFAULT_ADJUSTMENTS };
-    setDraft(next);
-    void onPreview(next);
-  };
-
   const saveDraft = async () => {
     if (!editing) return;
     const profiles = state.config.profiles.map((profile) =>
@@ -55,17 +46,17 @@ export default function ProfilesView({
     );
     await onSave(profiles);
     await onEndPreview();
+    setDraft(null);
   };
 
   const addProfile = async () => {
-    const id = `profile-${Date.now()}`;
     const profile: ColorProfile = {
-      id,
-      name: "New profile",
+      id: `profile-${crypto.randomUUID()}`,
+      name: t("profiles.newName"),
       ...DEFAULT_ADJUSTMENTS,
     };
     await onSave([...state.config.profiles, profile]);
-    setSelectedId(id);
+    setSelectedId(profile.id);
     setDraft(profile);
   };
 
@@ -78,160 +69,84 @@ export default function ProfilesView({
   };
 
   if (!editing) {
-    return <div className="text-slate-400">No profiles available.</div>;
+    return <div className="text-[var(--secondary)]">{t("profiles.empty")}</div>;
   }
 
+  const adjustments: ColorAdjustments = editing;
+
   return (
-    <div className="grid h-full grid-cols-[240px_1fr] gap-5">
-      <aside className="flex flex-col rounded-2xl border border-[#232836] bg-[#10141c] p-3">
-        <div className="mb-3 flex items-center justify-between px-1">
-          <h2 className="text-sm font-semibold text-slate-200">Profiles</h2>
-          <button
-            className="rounded-lg bg-teal-400/15 px-2 py-1 text-xs text-teal-300 hover:bg-teal-400/25"
-            onClick={() => void addProfile()}
-          >
-            Add
+    <div className="grid h-full grid-cols-[200px_minmax(0,1fr)] gap-4">
+      <aside className="ios-card flex min-h-0 flex-col p-3">
+        <div className="mb-2 flex items-center justify-between px-2 py-1">
+          <h2 className="text-[13px] font-semibold uppercase tracking-[0.04em] text-[var(--secondary)]">
+            {t("profiles.title")}
+          </h2>
+          <button type="button" className="ios-text-button" onClick={() => void addProfile()}>
+            {t("profiles.add")}
           </button>
         </div>
-        <div className="space-y-1 overflow-auto">
+        <div className="ios-scroll space-y-1">
           {state.config.profiles.map((profile) => {
-            const active = profile.id === state.activeProfileId;
+            const active = profile.id === state.activeProfileId && state.activeSource !== "custom";
             const selectedRow = profile.id === editing.id;
             return (
               <button
                 key={profile.id}
+                type="button"
                 onClick={() => selectProfile(profile)}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${
-                  selectedRow ? "bg-[#1a2230] text-white" : "text-slate-300 hover:bg-[#161b26]"
+                className={`flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-[15px] ${
+                  selectedRow ? "bg-[var(--fill)]" : "hover:bg-[var(--hover)]"
                 }`}
               >
-                <span>{profile.name}</span>
-                {active && <span className="text-[10px] uppercase tracking-wide text-teal-300">Live</span>}
+                <span className="truncate">{localizedProfileName(profile, t)}</span>
+                {active && (
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[#34C759]">
+                    {t("profiles.live")}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
       </aside>
 
-      <section className="space-y-4 overflow-auto pr-1">
-        <div className="flex items-center gap-3">
+      <section className="ios-scroll space-y-4 pr-1">
+        <div className="flex items-center gap-2">
           <input
-            className="flex-1 rounded-xl border border-[#232836] bg-[#10141c] px-3 py-2 text-sm outline-none focus:border-teal-400/60"
-            value={editing.name}
-            onChange={(event) => update({ name: event.target.value })}
+            className="ios-field text-[17px] font-semibold"
+            value={localizedProfileName(editing, t)}
+            onChange={(event) =>
+              update({ name: profileNameFromEditor(editing.id, event.target.value, t) })
+            }
           />
-          <button
-            className="rounded-xl bg-teal-400 px-3 py-2 text-sm font-medium text-slate-950"
-            onClick={() => void onApply(editing.id)}
-          >
-            Activate
+          <button type="button" className="ios-pill" onClick={() => void onApply(editing.id)}>
+            {t("profiles.activate")}
           </button>
-          <button
-            className="rounded-xl border border-[#232836] px-3 py-2 text-sm text-slate-200"
-            onClick={() => void saveDraft()}
-          >
-            Save
+          <button type="button" className="ios-pill secondary" onClick={() => void saveDraft()}>
+            {t("profiles.save")}
           </button>
         </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <div className="space-y-4 rounded-2xl border border-[#232836] bg-[#10141c] p-4">
-            <SliderField
-              label="Brightness"
-              min={0.4}
-              max={1.6}
-              step={0.01}
-              value={editing.brightness}
-              onChange={(brightness) => update({ brightness })}
-            />
-            <SliderField
-              label="Contrast"
-              min={0.4}
-              max={1.8}
-              step={0.01}
-              value={editing.contrast}
-              onChange={(contrast) => update({ contrast })}
-            />
-            <SliderField
-              label="Gamma"
-              min={0.4}
-              max={2.8}
-              step={0.01}
-              value={editing.gamma}
-              onChange={(gamma) => update({ gamma })}
-            />
-            <SliderField
-              label="Color temperature"
-              min={1000}
-              max={10000}
-              step={50}
-              value={editing.temperature}
-              display={`${editing.temperature} K`}
-              onChange={(temperature) => update({ temperature })}
-            />
-            <SliderField
-              label="GPU vibrance"
-              min={0}
-              max={100}
-              step={1}
-              value={editing.vibrance}
-              display={`${Math.round(editing.vibrance)}%`}
-              onChange={(vibrance) => update({ vibrance })}
-            />
-            <label className="flex items-center gap-2 text-sm text-slate-300">
-              <input
-                type="checkbox"
-                checked={editing.perChannelGamma}
-                onChange={(event) => update({ perChannelGamma: event.target.checked })}
-              />
-              Per-channel gamma
-            </label>
-            {editing.perChannelGamma && (
-              <div className="space-y-3">
-                <SliderField
-                  label="Red gamma"
-                  min={0.4}
-                  max={2.8}
-                  step={0.01}
-                  value={editing.gammaR}
-                  onChange={(gammaR) => update({ gammaR })}
-                />
-                <SliderField
-                  label="Green gamma"
-                  min={0.4}
-                  max={2.8}
-                  step={0.01}
-                  value={editing.gammaG}
-                  onChange={(gammaG) => update({ gammaG })}
-                />
-                <SliderField
-                  label="Blue gamma"
-                  min={0.4}
-                  max={2.8}
-                  step={0.01}
-                  value={editing.gammaB}
-                  onChange={(gammaB) => update({ gammaB })}
-                />
-              </div>
-            )}
-            <div className="flex gap-2 pt-1">
-              <button
-                className="rounded-xl border border-[#232836] px-3 py-2 text-sm text-slate-200"
-                onClick={resetDraft}
-              >
-                Reset to default
-              </button>
-              <button
-                className="rounded-xl border border-rose-500/30 px-3 py-2 text-sm text-rose-300 disabled:opacity-40"
-                disabled={editing.id === state.config.settings.defaultProfileId}
-                onClick={() => void deleteProfile()}
-              >
-                Delete profile
-              </button>
-            </div>
+        <div className="ios-card space-y-4 p-4">
+          <ColorControls value={adjustments} onChange={(patch) => update(patch)} />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="ios-pill secondary whitespace-nowrap"
+              onClick={() => update(DEFAULT_ADJUSTMENTS)}
+            >
+              {t("color.resetNeutral")}
+            </button>
+            <button
+              type="button"
+              className="ios-pill danger whitespace-nowrap"
+              disabled={editing.id === state.config.settings.defaultProfileId}
+              onClick={() => void deleteProfile()}
+            >
+              {t("profiles.delete")}
+            </button>
           </div>
-          <CurvePreview adjustments={editing} />
         </div>
+        <CurvePreview adjustments={adjustments} theme={state.config.settings.theme} />
       </section>
     </div>
   );

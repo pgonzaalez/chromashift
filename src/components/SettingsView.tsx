@@ -1,6 +1,11 @@
 import { useState } from "react";
-import type { RuntimeState } from "../types";
+import { backendMessageKey, gammaDisplayCount } from "../backendText";
+import { useI18n } from "../i18n/context";
+import type { MessageKey } from "../i18n/messages";
+import { localizedProfileName } from "../profiles";
+import type { AppLanguage, AppTheme, RuntimeState } from "../types";
 import type { UpdateStatus } from "../updates";
+import { IosSwitch, Segmented } from "./IosControls";
 
 type Props = {
   state: RuntimeState;
@@ -17,124 +22,159 @@ export default function SettingsView({
   onSaveSettings,
   onCheckUpdates,
 }: Props) {
+  const { t } = useI18n();
   const settings = state.config.settings;
   const [checking, setChecking] = useState(false);
 
+  const save = (patch: Partial<typeof settings>) => {
+    void onSaveSettings({ ...settings, ...patch });
+  };
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-end justify-between">
-        <h2 className="text-lg font-semibold">Settings</h2>
-        <div className="text-xs text-slate-500">ChromaShift {version}</div>
-      </div>
-      <div className="space-y-3 rounded-lg border border-[#3a3a3a] bg-[#2b2b2b] p-4">
-        <Toggle
-          label="Start with Windows"
-          description="Launch ChromaShift automatically after sign-in."
+    <div className="mx-auto max-w-3xl space-y-4">
+      <section className="ios-group">
+        <div className="space-y-3 px-4 py-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-[15px] font-semibold">{t("settings.language")}</h2>
+              <p className="text-[12px] text-[var(--secondary)]">{t("settings.languageHint")}</p>
+            </div>
+            <div className="w-[220px]">
+              <Segmented<AppLanguage>
+                ariaLabel={t("settings.language")}
+                value={settings.language}
+                onChange={(language) => save({ language })}
+                options={[
+                  { id: "es", label: t("settings.spanish") },
+                  { id: "en", label: t("settings.english") },
+                ]}
+              />
+            </div>
+          </div>
+          <div className="h-px bg-[var(--separator)]" />
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-[15px] font-semibold">{t("settings.appearance")}</h2>
+            <div className="w-[220px]">
+              <Segmented<AppTheme>
+                ariaLabel={t("settings.appearance")}
+                value={settings.theme}
+                onChange={(theme) => save({ theme })}
+                options={[
+                  { id: "dark", label: t("settings.dark") },
+                  { id: "light", label: t("settings.light") },
+                ]}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="ios-group">
+        <SettingToggle
+          label={t("settings.startTitle")}
+          description={t("settings.startBody")}
           checked={settings.startWithWindows}
-          onChange={(startWithWindows) => void onSaveSettings({ ...settings, startWithWindows })}
+          onChange={(startWithWindows) => save({ startWithWindows })}
         />
-        <Toggle
-          label="Minimize to tray when closing"
-          description="Keep ChromaShift running in the notification area instead of quitting."
+        <SettingToggle
+          label={t("settings.trayTitle")}
+          description={t("settings.trayBody")}
           checked={settings.minimizeToTray}
-          onChange={(minimizeToTray) => void onSaveSettings({ ...settings, minimizeToTray })}
+          onChange={(minimizeToTray) => save({ minimizeToTray })}
         />
-        <Toggle
-          label="Restore defaults on exit"
-          description="Put gamma ramps and GPU vibrance back when the app quits."
+        <SettingToggle
+          label={t("settings.restoreTitle")}
+          description={t("settings.restoreBody")}
           checked={settings.restoreOnExit}
-          onChange={(restoreOnExit) => void onSaveSettings({ ...settings, restoreOnExit })}
+          onChange={(restoreOnExit) => save({ restoreOnExit })}
         />
-        <Toggle
-          label="Automatic per-app switching"
-          description="Watch the foreground window and apply matching profiles."
+        <SettingToggle
+          label={t("settings.autoTitle")}
+          description={t("settings.autoBody")}
           checked={settings.autoSwitch}
-          onChange={(autoSwitch) => void onSaveSettings({ ...settings, autoSwitch })}
+          onChange={(autoSwitch) => save({ autoSwitch })}
         />
-        <label className="block space-y-1 text-sm">
-          <span className="text-slate-300">Default profile</span>
+        <label className="block space-y-2 px-4 py-4">
+          <span className="block text-[15px] font-semibold">{t("settings.defaultTitle")}</span>
+          <span className="block text-[12px] text-[var(--secondary)]">{t("settings.defaultBody")}</span>
           <select
-            className="w-full rounded-md border border-[#3a3a3a] bg-[#202020] px-3 py-2"
+            className="ios-field"
             value={settings.defaultProfileId}
-            onChange={(event) =>
-              void onSaveSettings({ ...settings, defaultProfileId: event.target.value })
-            }
+            onChange={(event) => save({ defaultProfileId: event.target.value })}
           >
             {state.config.profiles.map((profile) => (
               <option key={profile.id} value={profile.id}>
-                {profile.name}
+                {localizedProfileName(profile, t)}
               </option>
             ))}
           </select>
         </label>
-      </div>
+      </section>
 
-      <div className="rounded-lg border border-[#3a3a3a] bg-[#2b2b2b] p-4">
+      <section className="ios-card p-4">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-medium">Updates</h3>
-            <p className="text-xs text-slate-500">
-              Installed version {version}. Checks GitHub Releases for a signed update.
+            <h3 className="text-[15px] font-semibold">{t("updates.title")}</h3>
+            <p className="text-[12px] text-[var(--secondary)]">
+              {t("updates.body", { version })}
             </p>
           </div>
           <button
-            className="rounded-md bg-[#60cdff] px-3 py-1.5 text-sm font-medium text-[#003544] disabled:opacity-50"
-            disabled={checking || updateStatus.kind === "downloading"}
+            type="button"
+            className="ios-pill"
+            disabled={checking || updateStatus.kind === "downloading" || updateStatus.kind === "installing"}
             onClick={() => {
               setChecking(true);
               void onCheckUpdates().finally(() => setChecking(false));
             }}
           >
-            {checking || updateStatus.kind === "checking" ? "Checking…" : "Check for updates"}
+            {checking || updateStatus.kind === "checking" ? t("updates.checking") : t("updates.check")}
           </button>
         </div>
         {updateStatus.kind === "none" && (
-          <p className="mt-3 text-sm text-slate-300">You are on the latest version.</p>
+          <p className="mt-3 text-[14px]">{t("updates.none")}</p>
         )}
-        {updateStatus.kind === "error" && !updateStatus.silent && (
-          <p className="mt-3 text-sm text-amber-200">{updateStatus.message}</p>
-        )}
-      </div>
+      </section>
 
-      <div className="rounded-lg border border-[#3a3a3a] bg-[#2b2b2b] p-4">
-        <h3 className="mb-3 text-sm font-medium">Backend status</h3>
-        <div className="space-y-2 text-sm">
+      <section className="ios-card p-4">
+        <h3 className="mb-3 text-[15px] font-semibold">{t("backend.title")}</h3>
+        <div className="ios-group">
           <StatusRow
-            label="Platform"
+            label={t("backend.platform")}
             ok={state.backend.platform === "windows"}
-            detail={state.backend.platform}
+            detail={state.backend.platform === "windows" ? t("backend.windows") : state.backend.platform}
           />
           <StatusRow
-            label="Win32 gamma ramp"
+            label={t("backend.gamma")}
             ok={state.backend.gammaAvailable}
-            detail={state.backend.gammaDetail}
+            detail={localizeDetail(state.backend.gammaDetail, t)}
           />
           {state.backend.gpuBackends.map((backend) => (
             <StatusRow
               key={backend.vendor}
               label={`${backend.vendor} (${backend.library})`}
               ok={backend.available}
-              detail={backend.detail}
+              detail={localizeDetail(backend.detail, t)}
             />
           ))}
         </div>
-        <div className="mt-4">
-          <h4 className="mb-2 text-xs uppercase tracking-wide text-slate-500">Displays</h4>
-          <ul className="space-y-1 text-sm text-slate-300">
-            {state.backend.displays.map((display) => (
-              <li key={display.id}>
-                {display.name}
-                {display.primary ? " · primary" : ""}
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+        <h4 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--secondary)]">
+          {t("backend.displays")}
+        </h4>
+        <ul className="space-y-1 text-[14px]">
+          {state.backend.displays.map((display) => (
+            <li key={display.id}>
+              {localizeDetail(display.name, t)}
+              {display.primary ? ` · ${t("backend.primary")}` : ""}
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 }
 
-function Toggle({
+function SettingToggle({
   label,
   description,
   checked,
@@ -146,29 +186,38 @@ function Toggle({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <label className="flex items-start justify-between gap-4 rounded-md bg-[#202020] px-3 py-3">
+    <div className="flex items-center justify-between gap-4 border-b border-[var(--separator)] px-4 py-3 last:border-b-0">
       <span>
-        <span className="block text-sm text-slate-100">{label}</span>
-        <span className="block text-xs text-slate-500">{description}</span>
+        <span className="block text-[15px] font-medium">{label}</span>
+        <span className="block text-[12px] text-[var(--secondary)]">{description}</span>
       </span>
-      <input
-        type="checkbox"
-        className="mt-1"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-    </label>
+      <IosSwitch checked={checked} label={label} onChange={onChange} />
+    </div>
   );
 }
 
 function StatusRow({ label, ok, detail }: { label: string; ok: boolean; detail: string }) {
+  const { t } = useI18n();
   return (
-    <div className="rounded-md bg-[#202020] px-3 py-2">
-      <div className="flex items-center justify-between">
-        <span>{label}</span>
-        <span className={ok ? "text-teal-300" : "text-amber-300"}>{ok ? "Ready" : "Unavailable"}</span>
+    <div className="border-b border-[var(--separator)] px-4 py-3 last:border-b-0">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[14px]">{label}</span>
+        <span className={`text-[12px] font-semibold ${ok ? "text-[#34C759]" : "text-[var(--orange)]"}`}>
+          {ok ? t("backend.ready") : t("backend.unavailable")}
+        </span>
       </div>
-      <p className="mt-1 text-xs text-slate-500">{detail}</p>
+      <p className="mt-1 text-[12px] text-[var(--secondary)]">{detail}</p>
     </div>
   );
+}
+
+function localizeDetail(
+  detail: string,
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string,
+): string {
+  const key = backendMessageKey(detail);
+  if (key) return t(key);
+  const count = gammaDisplayCount(detail);
+  if (count) return t("backend.gammaDisplays", { count });
+  return detail;
 }

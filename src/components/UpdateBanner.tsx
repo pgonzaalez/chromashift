@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n/context";
 import type { UpdateStatus } from "../updates";
 
 type Props = {
@@ -7,66 +8,54 @@ type Props = {
 };
 
 export default function UpdateBanner({ status, onInstall, onDismiss }: Props) {
+  const { t } = useI18n();
   if (status.kind === "idle" || status.kind === "checking" || status.kind === "none") {
     return null;
   }
-
-  if (status.kind === "error" && status.silent) {
-    return null;
-  }
+  if (status.kind === "error" && status.silent) return null;
 
   return (
-    <div className="border-b border-[#3a3a3a] bg-[#2b2b2b] px-6 py-3">
-      <div className="flex items-start justify-between gap-4">
+    <div className="px-8 pt-4">
+      <div className="ios-card flex items-start justify-between gap-4 px-4 py-3">
         <div className="min-w-0">
           {status.kind === "available" && (
             <>
-              <div className="text-sm font-medium text-white">
-                ChromaShift {status.version} is ready to install
+              <div className="text-[15px] font-semibold">
+                {t("updates.ready", { version: status.version })}
               </div>
-              <p className="mt-1 line-clamp-2 text-xs text-slate-400">
-                {status.notes || "A new signed release is available."}
+              <p className="mt-1 line-clamp-2 text-[12px] text-[var(--secondary)]">
+                {status.notes || t("updates.notesFallback")}
               </p>
             </>
           )}
           {status.kind === "downloading" && (
             <>
-              <div className="text-sm font-medium text-white">
-                Downloading ChromaShift {status.version}…
+              <div className="text-[15px] font-semibold">
+                {t("updates.downloading", { version: status.version })}
               </div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#1a1a1a]">
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--fill)]">
                 <div
-                  className="h-full rounded-full bg-[#60cdff] transition-all"
+                  className="h-full rounded-full bg-[var(--tint)] transition-all"
                   style={{ width: `${status.progress}%` }}
                 />
               </div>
-              <p className="mt-1 text-xs text-slate-400">{status.progress}%</p>
+              <p className="mt-1 text-[12px] text-[var(--secondary)]">{status.progress}%</p>
             </>
           )}
           {status.kind === "installing" && (
-            <div className="text-sm font-medium text-white">
-              Installing the update and restarting…
-            </div>
+            <div className="text-[15px] font-semibold">{t("updates.installing")}</div>
           )}
-          {status.kind === "error" && (
-            <div className="text-sm text-amber-200">{status.message}</div>
-          )}
+          {status.kind === "error" && <div className="text-[14px] text-[var(--orange)]">{t(status.code)}</div>}
         </div>
         <div className="flex shrink-0 gap-2">
           {status.kind === "available" && (
-            <button
-              className="rounded-md bg-[#60cdff] px-3 py-1.5 text-sm font-medium text-[#003544]"
-              onClick={onInstall}
-            >
-              Install and restart
+            <button type="button" className="ios-pill" onClick={onInstall}>
+              {t("updates.install")}
             </button>
           )}
           {status.kind !== "downloading" && status.kind !== "installing" && (
-            <button
-              className="rounded-md border border-[#4a4a4a] px-3 py-1.5 text-sm text-slate-200"
-              onClick={onDismiss}
-            >
-              Later
+            <button type="button" className="ios-pill secondary" onClick={onDismiss}>
+              {t("updates.later")}
             </button>
           )}
         </div>
