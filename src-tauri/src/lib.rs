@@ -25,6 +25,7 @@ pub fn run() {
     }
 
     builder
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -123,9 +124,10 @@ mod integration_tests {
             id: "r1".into(),
             executable: "VALORANT-Win64-Shipping.exe".into(),
             profile_id: "gaming".into(),
+            ..crate::models::AppRule::default()
         });
         save_to_path(&path, &config).unwrap();
-        let loaded = load_from_path(&path).unwrap();
+        let mut loaded = load_from_path(&path).unwrap();
         assert_eq!(
             match_profile_id(
                 r"C:\Riot Games\VALORANT\live\VALORANT-Win64-Shipping.exe",
@@ -137,5 +139,32 @@ mod integration_tests {
         let ramp = build_gamma_ramp(&loaded.default_profile().adjustments);
         assert_eq!(ramp[0].len(), 256);
         assert!(loaded.settings.minimize_to_tray);
+        assert_eq!(loaded.settings.language, crate::models::AppLanguage::Es);
+
+        let mut custom = crate::models::AppRule {
+            id: "solo".into(),
+            executable: "notepad.exe".into(),
+            color_mode: crate::models::AppColorMode::Custom,
+            adjustments: crate::models::ColorAdjustments {
+                vibrance: 40.0,
+                ..crate::models::ColorAdjustments::default()
+            },
+            ..crate::models::AppRule::default()
+        };
+        loaded.app_rules.push(custom.clone());
+        assert!(matches!(
+            crate::matching::resolve_foreground("notepad.exe", &loaded.app_rules, "default"),
+            crate::matching::ResolvedColor::RuleCustom {
+                rule_id: "solo",
+                ..
+            }
+        ));
+        custom.enabled = false;
+        loaded.app_rules.pop();
+        loaded.app_rules.push(custom);
+        assert!(matches!(
+            crate::matching::resolve_foreground("notepad.exe", &loaded.app_rules, "default"),
+            crate::matching::ResolvedColor::Desktop("default")
+        ));
     }
 }

@@ -1,4 +1,5 @@
 use crate::engine::Engine;
+use crate::models::{ActiveColorSource, AppLanguage, ColorProfile};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
@@ -38,17 +39,14 @@ pub fn refresh_tray(app: &AppHandle) {
         }
         if let Some(engine) = app.try_state::<Engine>() {
             let state = engine.snapshot();
-            let profile = state
-                .config
-                .profile_by_id(&state.active_profile_id)
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| "Default".into());
+            let copy = tray_copy(state.config.settings.language);
+            let label = active_tray_label(&state, &copy);
             let auto = if state.auto_switch {
-                "auto on"
+                copy.auto_on
             } else {
-                "auto paused"
+                copy.auto_paused
             };
-            let _ = tray.set_tooltip(Some(format!("ChromaShift — {profile} ({auto})")));
+            let _ = tray.set_tooltip(Some(format!("ChromaShift — {label} ({auto})")));
         }
     }
 }
@@ -58,13 +56,17 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
         .try_state::<Engine>()
         .ok_or_else(|| "engine is not initialized".to_string())?;
     let state = engine.snapshot();
+    let copy = tray_copy(state.config.settings.language);
 
     let mut profile_items: Vec<MenuItem<tauri::Wry>> = Vec::new();
     for profile in &state.config.profiles {
-        let label = if profile.id == state.active_profile_id {
-            format!("● {}", profile.name)
+        let name = display_profile_name(profile, state.config.settings.language);
+        let label = if state.active_source != ActiveColorSource::Custom
+            && profile.id == state.active_profile_id
+        {
+            format!("● {name}")
         } else {
-            profile.name.clone()
+            name
         };
         profile_items.push(
             MenuItem::with_id(
@@ -81,24 +83,24 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
         .iter()
         .map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
         .collect();
-    let profiles = Submenu::with_items(app, "Switch profile", true, &profile_refs)
+    let profiles = Submenu::with_items(app, copy.switch_profile, true, &profile_refs)
         .map_err(|e| e.to_string())?;
 
     let auto = CheckMenuItem::with_id(
         app,
         "toggle-auto",
-        "Automatic per-app switching",
+        copy.auto_switch,
         true,
         state.auto_switch,
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
-    let reset = MenuItem::with_id(app, "reset", "Reset to Default", true, None::<&str>)
+    let reset = MenuItem::with_id(app, "reset", copy.reset, true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    let open = MenuItem::with_id(app, "open", "Open ChromaShift", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
+    let open =
+        MenuItem::with_id(app, "open", copy.open, true, None::<&str>).map_err(|e| e.to_string())?;
     let quit =
-        MenuItem::with_id(app, "quit", "Quit", true, None::<&str>).map_err(|e| e.to_string())?;
+        MenuItem::with_id(app, "quit", copy.quit, true, None::<&str>).map_err(|e| e.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
 
     Menu::with_items(app, &[&profiles, &auto, &reset, &separator, &open, &quit])
@@ -133,6 +135,91 @@ fn handle_menu(app: &AppHandle, id: &str) {
         }
         _ => {}
     }
+}
+
+struct TrayCopy {
+    switch_profile: &'static str,
+    auto_switch: &'static str,
+    reset: &'static str,
+    open: &'static str,
+    quit: &'static str,
+    auto_on: &'static str,
+    auto_paused: &'static str,
+    custom: &'static str,
+    desktop: &'static str,
+}
+
+fn tray_copy(language: AppLanguage) -> TrayCopy {
+    match language {
+        AppLanguage::En => TrayCopy {
+            switch_profile: "Switch profile",
+            auto_switch: "Automatic per-app switching",
+            reset: "Desktop color",
+            open: "Open ChromaShift",
+            quit: "Quit",
+            auto_on: "auto on",
+            auto_paused: "auto paused",
+            custom: "Custom",
+            desktop: "Desktop",
+        },
+        AppLanguage::Es => TrayCopy {
+            switch_profile: "Cambiar perfil",
+            auto_switch: "Cambio automático por app",
+            reset: "Color de escritorio",
+            open: "Abrir ChromaShift",
+            quit: "Salir",
+            auto_on: "automático",
+            auto_paused: "en pausa",
+            custom: "Personalizado",
+            desktop: "Escritorio",
+        },
+    }
+}
+
+fn display_profile_name(profile: &ColorProfile, language: AppLanguage) -> String {
+    let canonical = match profile.id.as_str() {
+        "default" => Some("Default"),
+        "gaming" => Some("Gaming / FPS"),
+        "night" => Some("Night / Reading"),
+        "cinema" => Some("Cinema"),
+        _ => None,
+    };
+    if canonical != Some(profile.name.as_str()) {
+        return profile.name.clone();
+    }
+    match (language, profile.id.as_str()) {
+        (AppLanguage::Es, "default") => "Neutro".into(),
+        (AppLanguage::Es, "gaming") => "Juegos / FPS".into(),
+        (AppLanguage::Es, "night") => "Noche / Lectura".into(),
+        (AppLanguage::Es, "cinema") => "Cine".into(),
+        _ => profile.name.clone(),
+    }
+}
+
+fn active_tray_label(state: &crate::models::RuntimeState, copy: &TrayCopy) -> String {
+    if state.active_source == ActiveColorSource::Custom {
+        if let Some(rule_id) = &state.active_rule_id {
+            if let Some(rule) = state
+                .config
+                .app_rules
+                .iter()
+                .find(|rule| &rule.id == rule_id)
+            {
+                if !rule.label.is_empty() {
+                    return rule.label.clone();
+                }
+                if !rule.executable.is_empty() {
+                    return rule.executable.clone();
+                }
+            }
+        }
+        return copy.custom.into();
+    }
+    state
+        .config
+        .profile_by_id(&state.active_profile_id)
+        .map(|profile| display_profile_name(profile, state.config.settings.language))
+        .unwrap_or_else(|| copy.desktop.into())
 }
 
 pub fn show_main_window(app: &AppHandle) {

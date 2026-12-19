@@ -70,12 +70,81 @@ impl ColorProfile {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum AppColorMode {
+    /// Apply the saved profile named by `profile_id`.
+    #[default]
+    Profile,
+    /// Apply the adjustments stored on the rule itself.
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    #[default]
+    Es,
+    En,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+/// What the watcher last applied. `Desktop` is the neutral/default profile used
+/// whenever the foreground app has no enabled rule of its own.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ActiveColorSource {
+    #[default]
+    Desktop,
+    Profile,
+    Custom,
+    Manual,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+/// A per-application color binding.
+///
+/// Legacy configs only stored `profileId`. Missing fields default to an enabled
+/// profile rule so existing files keep working.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppRule {
     pub id: String,
     pub executable: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub color_mode: AppColorMode,
+    #[serde(default)]
     pub profile_id: String,
+    #[serde(default)]
+    pub adjustments: ColorAdjustments,
+}
+
+impl Default for AppRule {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            executable: String::new(),
+            label: String::new(),
+            enabled: true,
+            color_mode: AppColorMode::Profile,
+            profile_id: String::new(),
+            adjustments: ColorAdjustments::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -103,6 +172,10 @@ pub struct Settings {
     #[serde(default = "default_minimize_to_tray")]
     pub minimize_to_tray: bool,
     pub default_profile_id: String,
+    #[serde(default)]
+    pub language: AppLanguage,
+    #[serde(default)]
+    pub theme: AppTheme,
 }
 
 fn default_minimize_to_tray() -> bool {
@@ -117,6 +190,8 @@ impl Default for Settings {
             restore_on_exit: true,
             minimize_to_tray: true,
             default_profile_id: DEFAULT_PROFILE_ID.to_string(),
+            language: AppLanguage::Es,
+            theme: AppTheme::Dark,
         }
     }
 }
@@ -240,9 +315,19 @@ impl AppConfig {
                 .unwrap_or_else(|| DEFAULT_PROFILE_ID.to_string());
         }
         let profile_ids: Vec<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
+        for rule in &mut self.app_rules {
+            rule.adjustments = rule.adjustments.clone().clamped();
+            rule.executable = rule.executable.trim().to_string();
+            rule.label = rule.label.trim().to_string();
+        }
         self.app_rules.retain(|rule| {
-            !rule.executable.trim().is_empty()
-                && profile_ids.iter().any(|id| id == &rule.profile_id)
+            if rule.executable.is_empty() {
+                return false;
+            }
+            match rule.color_mode {
+                AppColorMode::Custom => true,
+                AppColorMode::Profile => profile_ids.iter().any(|id| id == &rule.profile_id),
+            }
         });
         self
     }
@@ -297,6 +382,10 @@ pub struct ForegroundApp {
 pub struct RuntimeState {
     pub config: AppConfig,
     pub active_profile_id: String,
+    #[serde(default)]
+    pub active_rule_id: Option<String>,
+    #[serde(default)]
+    pub active_source: ActiveColorSource,
     pub auto_switch: bool,
     pub foreground: Option<ForegroundApp>,
     pub backend: BackendStatus,

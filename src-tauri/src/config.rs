@@ -52,6 +52,8 @@ mod tests {
         assert_eq!(loaded.profiles.len(), AppConfig::default().profiles.len());
         assert!(loaded.settings.restore_on_exit);
         assert!(loaded.settings.minimize_to_tray);
+        assert_eq!(loaded.settings.language, crate::models::AppLanguage::Es);
+        assert_eq!(loaded.settings.theme, crate::models::AppTheme::Dark);
     }
 
     #[test]
@@ -95,6 +97,7 @@ mod tests {
             id: "rule-1".into(),
             executable: "cs2.exe".into(),
             profile_id: "gaming".into(),
+            ..crate::models::AppRule::default()
         });
         save_to_path(&path, &config).unwrap();
 
@@ -116,9 +119,86 @@ mod tests {
             id: "bad".into(),
             executable: "game.exe".into(),
             profile_id: "does-not-exist".into(),
+            ..crate::models::AppRule::default()
         });
         save_to_path(&path, &config).unwrap();
         let loaded = load_from_path(&path).unwrap();
         assert!(loaded.app_rules.is_empty());
+    }
+
+    #[test]
+    fn legacy_rule_stays_enabled_profile_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy-rule.json");
+        std::fs::write(
+            &path,
+            r#"{
+              "profiles": [{
+                "id": "default",
+                "name": "Default",
+                "brightness": 1,
+                "contrast": 1,
+                "gamma": 1,
+                "gammaR": 1,
+                "gammaG": 1,
+                "gammaB": 1,
+                "perChannelGamma": false,
+                "temperature": 6500,
+                "vibrance": 0
+              }],
+              "appRules": [{ "id": "r", "executable": "cs2.exe", "profileId": "default" }],
+              "hotkeys": [],
+              "settings": {
+                "autoSwitch": true,
+                "startWithWindows": false,
+                "restoreOnExit": true,
+                "defaultProfileId": "default"
+              }
+            }"#,
+        )
+        .unwrap();
+        let loaded = load_from_path(&path).unwrap();
+        assert_eq!(loaded.settings.language, crate::models::AppLanguage::Es);
+        assert_eq!(loaded.settings.theme, crate::models::AppTheme::Dark);
+        assert!(loaded.app_rules[0].enabled);
+        assert_eq!(
+            loaded.app_rules[0].color_mode,
+            crate::models::AppColorMode::Profile
+        );
+        assert_eq!(loaded.app_rules[0].profile_id, "default");
+    }
+
+    #[test]
+    fn custom_per_app_colors_round_trip_without_a_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = config_file_path(dir.path());
+        let mut config = AppConfig::default();
+        config.app_rules.push(crate::models::AppRule {
+            id: "notepad".into(),
+            executable: "notepad.exe".into(),
+            label: "Bloc de notas".into(),
+            enabled: true,
+            color_mode: crate::models::AppColorMode::Custom,
+            profile_id: String::new(),
+            adjustments: ColorAdjustments {
+                brightness: 0.8,
+                temperature: 4800,
+                vibrance: 25.0,
+                ..ColorAdjustments::default()
+            },
+        });
+        config.settings.language = crate::models::AppLanguage::En;
+        config.settings.theme = crate::models::AppTheme::Light;
+        save_to_path(&path, &config).unwrap();
+        let loaded = load_from_path(&path).unwrap();
+        assert_eq!(loaded.app_rules.len(), 1);
+        assert_eq!(loaded.app_rules[0].label, "Bloc de notas");
+        assert_eq!(
+            loaded.app_rules[0].color_mode,
+            crate::models::AppColorMode::Custom
+        );
+        assert!((loaded.app_rules[0].adjustments.brightness - 0.8).abs() < f32::EPSILON);
+        assert_eq!(loaded.settings.language, crate::models::AppLanguage::En);
+        assert_eq!(loaded.settings.theme, crate::models::AppTheme::Light);
     }
 }

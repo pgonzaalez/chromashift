@@ -2,6 +2,11 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { updaterConfigured } from "./api";
 
+export type UpdateErrorCode =
+  | "updates.notConfigured"
+  | "updates.checkFailed"
+  | "updates.installFailed";
+
 export type UpdateStatus =
   | { kind: "idle" }
   | { kind: "checking" }
@@ -9,7 +14,7 @@ export type UpdateStatus =
   | { kind: "available"; version: string; notes: string; update: Update }
   | { kind: "downloading"; version: string; progress: number }
   | { kind: "installing"; version: string }
-  | { kind: "error"; message: string; silent: boolean };
+  | { kind: "error"; code: UpdateErrorCode; silent: boolean };
 
 export async function checkForAppUpdate(silent: boolean): Promise<UpdateStatus> {
   try {
@@ -17,12 +22,7 @@ export async function checkForAppUpdate(silent: boolean): Promise<UpdateStatus> 
     if (!configured) {
       return silent
         ? { kind: "idle" }
-        : {
-            kind: "error",
-            silent: false,
-            message:
-              "Updates are not configured yet. Add the Tauri updater public key to enable signed releases.",
-          };
+        : { kind: "error", silent: false, code: "updates.notConfigured" };
     }
 
     const update = await check();
@@ -39,11 +39,7 @@ export async function checkForAppUpdate(silent: boolean): Promise<UpdateStatus> 
   } catch {
     return silent
       ? { kind: "idle" }
-      : {
-          kind: "error",
-          silent: false,
-          message: "Could not check for updates. The app will keep running normally.",
-        };
+      : { kind: "error", silent: false, code: "updates.checkFailed" };
   }
 }
 

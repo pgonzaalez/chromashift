@@ -15,10 +15,16 @@ export type ColorProfile = ColorAdjustments & {
   name: string;
 };
 
+export type AppColorMode = "profile" | "custom";
+
 export type AppRule = {
   id: string;
   executable: string;
+  label: string;
+  enabled: boolean;
+  colorMode: AppColorMode;
   profileId: string;
+  adjustments: ColorAdjustments;
 };
 
 export type HotkeyAction =
@@ -32,12 +38,17 @@ export type HotkeyBinding = {
   action: HotkeyAction;
 };
 
+export type AppLanguage = "es" | "en";
+export type AppTheme = "dark" | "light";
+
 export type Settings = {
   autoSwitch: boolean;
   startWithWindows: boolean;
   restoreOnExit: boolean;
   minimizeToTray: boolean;
   defaultProfileId: string;
+  language: AppLanguage;
+  theme: AppTheme;
 };
 
 export type AppConfig = {
@@ -81,9 +92,13 @@ export type ForegroundApp = {
   path: string;
 };
 
+export type ActiveColorSource = "desktop" | "profile" | "custom" | "manual";
+
 export type RuntimeState = {
   config: AppConfig;
   activeProfileId: string;
+  activeRuleId: string | null;
+  activeSource: ActiveColorSource;
   autoSwitch: boolean;
   foreground: ForegroundApp | null;
   backend: BackendStatus;

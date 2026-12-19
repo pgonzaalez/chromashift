@@ -6,8 +6,9 @@ On Windows it can:
 
 - Adjust brightness, contrast, gamma (overall or per-channel), and color temperature through Win32 `SetDeviceGammaRamp` / `GetDeviceGammaRamp` on every connected display
 - Raise GPU digital vibrance / saturation through NVIDIA NVAPI (`NvAPI_SetDVCLevel` / `NvAPI_GetDVCInfo`) and AMD ADL (`ADL_Display_Color_Set`), loaded at runtime from `nvapi64.dll` and `atiadlxx.dll`
-- Watch the foreground executable and switch named profiles such as Default, Gaming / FPS, Night / Reading, and Cinema
+- Watch the foreground executable and apply that app's own colors, or a saved profile such as Neutral, Gaming / FPS, Night / Reading, and Cinema. Switching to any other app restores the desktop color unless that app has an active rule of its own
 - Register global shortcuts, live in the system tray, and persist configuration as JSON in the app config directory
+- Switch the whole interface between Spanish and English without restarting. The choice is stored as `language` (`es` by default, or `en`) together with `theme` (`dark` or `light`)
 - Install as a normal Windows desktop app (NSIS `.exe` and MSI), keep a single running instance, and apply signed in-app updates from GitHub Releases
 
 Non-Windows builds compile against stub backends so the UI, config, LUT math, and tests can be developed on Linux or macOS. Hardware color changes require Windows.
@@ -97,11 +98,11 @@ Replace the placeholder value `REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY`. The publi
 | `TAURI_SIGNING_PRIVATE_KEY` | Full contents of `chromashift.key` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Key password, or an empty secret if the key has no password |
 
-4. Bump the version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`, commit, then tag and push:
+4. Bump the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`, commit, then tag and push:
 
 ```bash
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 `.github/workflows/release.yml` builds the Windows installers, signs the updater artifacts (`.sig`), uploads `latest.json`, and publishes the GitHub Release. Installed copies then download and apply the update in place and relaunch.
@@ -125,7 +126,7 @@ Default hotkeys:
 | `Ctrl+Alt+3` | Cinema |
 | `Ctrl+Alt+P` | Pause / resume automatic switching |
 
-Bind executables by file name (`cs2.exe`) or full path. Unbound apps fall back to the Default profile.
+**Por aplicación** stores a color directly on an executable (`cs2.exe` or a full path), or points that executable at an existing profile. Each entry can be switched off, reset to neutral, or deleted. The watcher applies it only while that executable is the foreground window. Any other app falls back to the desktop profile unless it has its own enabled rule. The interface language defaults to Spanish (`settings.language`: `"es"` or `"en"`).
 
 ## Project layout
 
@@ -134,7 +135,7 @@ src/                 React UI
 src-tauri/src/       Rust backend
   lut.rs             Gamma ramp / LUT math
   color_temp.rs      Kelvin to RGB multipliers
-  matching.rs        Executable → profile rules
+  matching.rs        Executable → per-app color rules
   config.rs          JSON persistence
   updater.rs         Updater public-key detection
   platform/          Win32 / NVAPI / ADL backends and non-Windows stubs
