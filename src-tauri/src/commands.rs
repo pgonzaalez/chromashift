@@ -1,0 +1,102 @@
+use crate::engine::Engine;
+use crate::hotkeys;
+use crate::models::{AppConfig, BackendStatus, ColorAdjustments, ProcessInfo, RuntimeState};
+use crate::tray;
+use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt;
+
+#[tauri::command]
+pub fn get_state(engine: State<Engine>) -> RuntimeState {
+    engine.snapshot()
+}
+
+#[tauri::command]
+pub fn save_config(
+    app: AppHandle,
+    engine: State<Engine>,
+    config: AppConfig,
+) -> Result<RuntimeState, String> {
+    apply_autostart(&app, config.settings.start_with_windows)?;
+    let state = engine.save_config(config)?;
+    hotkeys::sync_from_engine(&app, &engine)?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn apply_profile(
+    app: AppHandle,
+    engine: State<Engine>,
+    profile_id: String,
+) -> Result<RuntimeState, String> {
+    let state = engine.apply_profile(&profile_id)?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn preview_adjustments(
+    engine: State<Engine>,
+    adjustments: ColorAdjustments,
+) -> Result<RuntimeState, String> {
+    engine.preview_adjustments(adjustments)
+}
+
+#[tauri::command]
+pub fn end_preview(engine: State<Engine>) -> Result<RuntimeState, String> {
+    engine.end_preview()
+}
+
+#[tauri::command]
+pub fn reset_default(app: AppHandle, engine: State<Engine>) -> Result<RuntimeState, String> {
+    let state = engine.reset_default()?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn set_auto_switch(
+    app: AppHandle,
+    engine: State<Engine>,
+    enabled: bool,
+) -> Result<RuntimeState, String> {
+    let state = engine.set_auto_switch(enabled)?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn list_processes(engine: State<Engine>) -> Vec<ProcessInfo> {
+    engine.list_processes()
+}
+
+#[tauri::command]
+pub fn get_backend_status(engine: State<Engine>) -> BackendStatus {
+    engine.snapshot().backend
+}
+
+#[tauri::command]
+pub fn curve_preview(engine: State<Engine>, adjustments: ColorAdjustments) -> Vec<[f32; 3]> {
+    engine.curve_preview(adjustments)
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle, engine: State<Engine>) {
+    engine.restore_on_exit();
+    app.exit(0);
+}
+
+fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let manager = app.autolaunch();
+    let currently = manager.is_enabled().unwrap_or(false);
+    if enabled && !currently {
+        manager.enable().map_err(|e| e.to_string())?;
+    } else if !enabled && currently {
+        manager.disable().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

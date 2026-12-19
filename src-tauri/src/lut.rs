@@ -1,0 +1,182 @@
+use crate::color_temp::kelvin_to_multipliers;
+use crate::models::{ColorAdjustments, GammaRamp};
+
+/// Maximum allowed deviation from the identity ramp. Windows rejects ramps that
+/// wander too far from linear, so we clamp to this window.
+pub const WINDOWS_GAMMA_MAX_DEVIATION: i32 = 32768;
+
+pub fn identity_ramp() -> GammaRamp {
+    let mut ramp = [[0u16; 256]; 3];
+    for i in 0..256 {
+        let value = (i as u16).saturating_mul(257);
+        ramp[0][i] = value;
+        ramp[1][i] = value;
+        ramp[2][i] = value;
+    }
+    ramp
+}
+
+pub fn clamp_windows_gamma_value(index: usize, value: i32) -> u16 {
+    let identity = (index as i32) * 257;
+    let min = (identity - WINDOWS_GAMMA_MAX_DEVIATION).max(0);
+    let max = (identity + WINDOWS_GAMMA_MAX_DEVIATION).min(65535);
+    value.clamp(min, max) as u16
+}
+
+fn apply_curve(sample: f32, brightness: f32, contrast: f32, gamma: f32, tint: f32) -> f32 {
+    let mut y = sample;
+    y = (y - 0.5) * contrast + 0.5;
+    y *= brightness;
+    y = y.clamp(0.0, 1.0);
+    let safe_gamma = gamma.max(0.05);
+    y = y.powf(1.0 / safe_gamma);
+    y *= tint;
+    y.clamp(0.0, 1.0)
+}
+
+pub fn build_gamma_ramp(adjustments: &ColorAdjustments) -> GammaRamp {
+    let adj = adjustments.clone().clamped();
+    let (tint_r, tint_g, tint_b) = kelvin_to_multipliers(adj.temperature);
+    let gamma_r = if adj.per_channel_gamma {
+        adj.gamma * adj.gamma_r
+    } else {
+        adj.gamma
+    };
+    let gamma_g = if adj.per_channel_gamma {
+        adj.gamma * adj.gamma_g
+    } else {
+        adj.gamma
+    };
+    let gamma_b = if adj.per_channel_gamma {
+        adj.gamma * adj.gamma_b
+    } else {
+        adj.gamma
+    };
+
+    let mut ramp = [[0u16; 256]; 3];
+    let gammas = [gamma_r, gamma_g, gamma_b];
+    let tints = [tint_r, tint_g, tint_b];
+    for (channel, ramp_channel) in ramp.iter_mut().enumerate() {
+        for (i, slot) in ramp_channel.iter_mut().enumerate() {
+            let x = i as f32 / 255.0;
+            let value = apply_curve(
+                x,
+                adj.brightness,
+                adj.contrast,
+                gammas[channel],
+                tints[channel],
+            );
+            let raw = (value * 65535.0).round() as i32;
+            *slot = clamp_windows_gamma_value(i, raw);
+        }
+    }
+
+    enforce_monotonic(&mut ramp);
+    ramp
+}
+
+fn enforce_monotonic(ramp: &mut GammaRamp) {
+    for channel in ramp.iter_mut() {
+        for i in 1..256 {
+            if channel[i] < channel[i - 1] {
+                channel[i] = channel[i - 1];
+            }
+        }
+    }
+}
+
+pub fn ramp_to_preview_points(ramp: &GammaRamp) -> Vec<[f32; 3]> {
+    (0..256)
+        .map(|i| {
+            [
+                ramp[0][i] as f32 / 65535.0,
+                ramp[1][i] as f32 / 65535.0,
+                ramp[2][i] as f32 / 65535.0,
+            ]
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::ColorAdjustments;
+
+    #[test]
+    fn identity_adjustments_produce_near_linear_ramp() {
+        let ramp = build_gamma_ramp(&ColorAdjustments::default());
+        for (channel, ramp_channel) in ramp.iter().enumerate() {
+            for (i, value) in ramp_channel.iter().enumerate() {
+                let identity = (i as u16).saturating_mul(257);
+                let delta = (*value as i32 - identity as i32).abs();
+                assert!(delta <= 400, "channel {channel} index {i} delta {delta}");
+            }
+        }
+    }
+
+    #[test]
+    fn ramp_is_monotonic_and_clamped() {
+        let adj = ColorAdjustments {
+            brightness: 1.5,
+            contrast: 1.6,
+            gamma: 0.5,
+            temperature: 3200,
+            vibrance: 80.0,
+            ..ColorAdjustments::default()
+        };
+        let ramp = build_gamma_ramp(&adj);
+        for ramp_channel in ramp.iter() {
+            for (i, value) in ramp_channel.iter().enumerate() {
+                let identity = (i as i32) * 257;
+                let sample = *value as i32;
+                assert!(sample >= (identity - WINDOWS_GAMMA_MAX_DEVIATION).max(0));
+                assert!(sample <= (identity + WINDOWS_GAMMA_MAX_DEVIATION).min(65535));
+                if i > 0 {
+                    assert!(*value >= ramp_channel[i - 1]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn higher_gamma_brightens_midtones() {
+        let low = build_gamma_ramp(&ColorAdjustments {
+            gamma: 0.7,
+            ..ColorAdjustments::default()
+        });
+        let high = build_gamma_ramp(&ColorAdjustments {
+            gamma: 1.6,
+            ..ColorAdjustments::default()
+        });
+        assert!(high[1][128] > low[1][128]);
+    }
+
+    #[test]
+    fn warm_temperature_lowers_blue_channel() {
+        let ramp = build_gamma_ramp(&ColorAdjustments {
+            temperature: 3400,
+            ..ColorAdjustments::default()
+        });
+        assert!(ramp[2][200] < ramp[0][200]);
+    }
+
+    #[test]
+    fn per_channel_gamma_separates_curves() {
+        let ramp = build_gamma_ramp(&ColorAdjustments {
+            per_channel_gamma: true,
+            gamma_r: 1.6,
+            gamma_g: 1.0,
+            gamma_b: 0.7,
+            ..ColorAdjustments::default()
+        });
+        assert!(ramp[0][128] > ramp[1][128]);
+        assert!(ramp[1][128] > ramp[2][128]);
+    }
+
+    #[test]
+    fn identity_ramp_ends_are_exact() {
+        let ramp = identity_ramp();
+        assert_eq!(ramp[0][0], 0);
+        assert_eq!(ramp[1][255], 65535);
+    }
+}
