@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   applyProfile,
+  appVersion,
   endPreview,
   getState,
   isTauri,
@@ -15,7 +16,9 @@ import AppRulesView from "./components/AppRulesView";
 import KeybindingsView from "./components/KeybindingsView";
 import ProfilesView from "./components/ProfilesView";
 import SettingsView from "./components/SettingsView";
+import UpdateBanner from "./components/UpdateBanner";
 import type { AppConfig, ColorAdjustments, RuntimeState } from "./types";
+import { checkForAppUpdate, installAppUpdate, type UpdateStatus } from "./updates";
 
 type View = "profiles" | "rules" | "keys" | "settings";
 
@@ -23,6 +26,8 @@ export default function App() {
   const [view, setView] = useState<View>("profiles");
   const [state, setState] = useState<RuntimeState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState("0.1.0");
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ kind: "idle" });
 
   useEffect(() => {
     if (!isTauri()) {
@@ -33,9 +38,13 @@ export default function App() {
     getState()
       .then(setState)
       .catch((err: unknown) => setError(String(err)));
+    appVersion()
+      .then(setVersion)
+      .catch(() => undefined);
     onState(setState).then((fn) => {
       unlisten = fn;
     });
+    void checkForAppUpdate(true).then(setUpdateStatus);
     return () => {
       unlisten?.();
     };
@@ -50,20 +59,43 @@ export default function App() {
     setState(await saveConfig(config));
   };
 
+  const runUpdateCheck = async (silent: boolean) => {
+    setUpdateStatus({ kind: "checking" });
+    setUpdateStatus(await checkForAppUpdate(silent));
+  };
+
+  const installUpdate = async () => {
+    if (updateStatus.kind !== "available") return;
+    const { update, version: nextVersion } = updateStatus;
+    setUpdateStatus({ kind: "downloading", version: nextVersion, progress: 0 });
+    try {
+      await installAppUpdate(update, (progress) => {
+        setUpdateStatus({ kind: "downloading", version: nextVersion, progress });
+      });
+      setUpdateStatus({ kind: "installing", version: nextVersion });
+    } catch {
+      setUpdateStatus({
+        kind: "error",
+        silent: false,
+        message: "The update could not be installed. Try again from Settings.",
+      });
+    }
+  };
+
   if (!state) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#0b0d12] text-slate-300">
+      <div className="flex h-screen items-center justify-center bg-[#202020] text-slate-300">
         {error ?? "Starting ChromaShift…"}
       </div>
     );
   }
 
   return (
-    <div className="flex h-screen bg-[#0b0d12] text-slate-100">
-      <aside className="flex w-56 flex-col border-r border-[#232836] bg-[#0e1118] p-4">
+    <div className="flex h-screen bg-[#202020] text-slate-100">
+      <aside className="flex w-56 flex-col border-r border-[#3a3a3a] bg-[#1b1b1b] p-4">
         <div className="mb-6">
           <div className="text-lg font-semibold tracking-tight">ChromaShift</div>
-          <div className="text-xs text-slate-500">Desktop color profiles</div>
+          <div className="text-xs text-slate-500">Version {version}</div>
         </div>
         <nav className="space-y-1">
           {(
@@ -76,8 +108,8 @@ export default function App() {
           ).map(([id, label]) => (
             <button
               key={id}
-              className={`w-full rounded-xl px-3 py-2 text-left text-sm ${
-                view === id ? "bg-[#1a2230] text-white" : "text-slate-400 hover:bg-[#161b26]"
+              className={`w-full rounded-md px-3 py-2 text-left text-sm ${
+                view === id ? "bg-[#323232] text-white" : "text-slate-400 hover:bg-[#2a2a2a]"
               }`}
               onClick={() => setView(id)}
             >
@@ -89,13 +121,13 @@ export default function App() {
           <div>Active: {activeProfile?.name ?? "Default"}</div>
           <div>{state.autoSwitch ? "Auto-switch on" : "Auto-switch paused"}</div>
           <button
-            className="w-full rounded-xl border border-[#232836] px-3 py-2 text-slate-300"
+            className="w-full rounded-md border border-[#3a3a3a] px-3 py-2 text-slate-300"
             onClick={() => void resetDefault().then(setState)}
           >
             Reset to Default
           </button>
           <button
-            className="w-full rounded-xl border border-rose-500/20 px-3 py-2 text-rose-300"
+            className="w-full rounded-md border border-rose-500/20 px-3 py-2 text-rose-300"
             onClick={() => void quitApp()}
           >
             Quit
@@ -104,7 +136,7 @@ export default function App() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-[#232836] px-6 py-4">
+        <header className="flex items-center justify-between border-b border-[#3a3a3a] px-6 py-4">
           <div>
             <h1 className="text-base font-medium">
               {view === "profiles" && "Color profiles"}
@@ -122,6 +154,11 @@ export default function App() {
             <div className="max-w-md truncate text-xs text-amber-300">{state.lastError}</div>
           )}
         </header>
+        <UpdateBanner
+          status={updateStatus}
+          onInstall={() => void installUpdate()}
+          onDismiss={() => setUpdateStatus({ kind: "idle" })}
+        />
         <div className="min-h-0 flex-1 overflow-auto p-6">
           {view === "profiles" && (
             <ProfilesView
@@ -152,7 +189,10 @@ export default function App() {
           {view === "settings" && (
             <SettingsView
               state={state}
+              version={version}
+              updateStatus={updateStatus}
               onSaveSettings={(settings) => persist({ ...state.config, settings })}
+              onCheckUpdates={() => runUpdateCheck(false)}
             />
           )}
         </div>

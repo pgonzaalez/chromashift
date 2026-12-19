@@ -22,7 +22,8 @@
         "fullscreen": false,
         "center": true,
         "visible": true,
-        "backgroundColor": "#0b0d12"
+        "decorations": true,
+        "backgroundColor": "#202020"
       }
     ],
     "security": {
@@ -31,7 +32,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "msi"],
+    "publisher": "ChromaShift",
+    "copyright": "Copyright © ChromaShift",
+    "category": "Utility",
+    "shortDescription": "Per-application desktop color profiles",
+    "longDescription": "ChromaShift applies gamma, color temperature, and GPU vibrance profiles automatically for the active Windows application, or on demand with global hotkeys.",
+    "createUpdaterArtifacts": false,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -41,7 +48,26 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "startMenuFolder": "ChromaShift",
+        "installerHooks": "./windows/hooks.nsh",
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": "en-US"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY",
+      "endpoints": [
+        "https://github.com/pgonzaalez/chromashift/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

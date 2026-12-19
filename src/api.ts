@@ -60,6 +60,14 @@ export async function quitApp(): Promise<void> {
   return invoke("quit_app");
 }
 
+export async function updaterConfigured(): Promise<boolean> {
+  return invoke("updater_configured");
+}
+
+export async function appVersion(): Promise<string> {
+  return invoke("app_version");
+}
+
 export async function onState(
   handler: (state: RuntimeState) => void,
 ): Promise<UnlistenFn> {

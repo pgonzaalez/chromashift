@@ -8,6 +8,7 @@ On Windows it can:
 - Raise GPU digital vibrance / saturation through NVIDIA NVAPI (`NvAPI_SetDVCLevel` / `NvAPI_GetDVCInfo`) and AMD ADL (`ADL_Display_Color_Set`), loaded at runtime from `nvapi64.dll` and `atiadlxx.dll`
 - Watch the foreground executable and switch named profiles such as Default, Gaming / FPS, Night / Reading, and Cinema
 - Register global shortcuts, live in the system tray, and persist configuration as JSON in the app config directory
+- Install as a normal Windows desktop app (NSIS `.exe` and MSI), keep a single running instance, and apply signed in-app updates from GitHub Releases
 
 Non-Windows builds compile against stub backends so the UI, config, LUT math, and tests can be developed on Linux or macOS. Hardware color changes require Windows.
 
@@ -30,7 +31,7 @@ npm install
 npm run tauri dev
 ```
 
-The Vite dev server listens on `http://localhost:1420`. Closing the window hides ChromaShift to the tray; use the tray menu or the Quit button to exit and restore the original gamma/vibrance when that setting is enabled.
+The Vite dev server listens on `http://localhost:1420`. Launching ChromaShift again focuses the existing window. Closing the window hides the app to the tray when **Minimize to tray when closing** is enabled; use the tray menu or the Quit button to exit and restore the original gamma/vibrance when that setting is enabled.
 
 ## Frontend checks
 
@@ -47,7 +48,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Unit tests cover LUT curve math, color-temperature conversion, JSON config persistence, profile matching, and hotkey accelerator parsing. They run on Linux because the Windows APIs are behind `cfg(windows)` with stub implementations elsewhere.
+Unit tests cover LUT curve math, color-temperature conversion, JSON config persistence, profile matching, hotkey accelerator parsing, and updater public-key detection. They run on Linux because the Windows APIs are behind `cfg(windows)` with stub implementations elsewhere.
 
 ## Windows build
 
@@ -58,7 +59,54 @@ npm install
 npm run tauri build
 ```
 
-The installer and executable are written under `src-tauri/target/release/bundle/`.
+The NSIS installer (`*-setup.exe`) and MSI package are written under `src-tauri/target/release/bundle/`. The installer adds Start Menu and desktop shortcuts.
+
+Day-to-day CI builds do **not** require updater signing keys. Signed updater artifacts are produced only by the release workflow.
+
+## Signed auto-updates (one-time setup)
+
+ChromaShift checks `https://github.com/pgonzaalez/chromashift/releases/latest/download/latest.json` on startup and from **Settings → Check for updates**. Until the signing key is configured, those checks fail silently and the app keeps running.
+
+1. Generate a Tauri updater keypair (keep the private key secret):
+
+```bash
+npm run tauri signer generate -- -w ~/.tauri/chromashift.key
+```
+
+This writes `~/.tauri/chromashift.key` (private) and `~/.tauri/chromashift.key.pub` (public).
+
+2. Put the **public** key contents into `src-tauri/tauri.conf.json`:
+
+```json
+"plugins": {
+  "updater": {
+    "pubkey": "PASTE_THE_CONTENTS_OF_chromashift.key.pub_HERE",
+    "endpoints": [
+      "https://github.com/pgonzaalez/chromashift/releases/latest/download/latest.json"
+    ]
+  }
+}
+```
+
+Replace the placeholder value `REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY`. The public key is safe to commit.
+
+3. In the GitHub repository, open **Settings → Secrets and variables → Actions** and add:
+
+| Secret | Value |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | Full contents of `chromashift.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Key password, or an empty secret if the key has no password |
+
+4. Bump the version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`, commit, then tag and push:
+
+```bash
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+`.github/workflows/release.yml` builds the Windows installers, signs the updater artifacts (`.sig`), uploads `latest.json`, and publishes the GitHub Release. Installed copies then download and apply the update in place and relaunch.
+
+If the private key is lost, already-installed copies cannot verify future updates. Store it in a password manager as well as GitHub Secrets.
 
 ## Configuration
 
@@ -88,10 +136,11 @@ src-tauri/src/       Rust backend
   color_temp.rs      Kelvin to RGB multipliers
   matching.rs        Executable → profile rules
   config.rs          JSON persistence
+  updater.rs         Updater public-key detection
   platform/          Win32 / NVAPI / ADL backends and non-Windows stubs
-.github/workflows/   CI: Linux tests + Windows Tauri build
+.github/workflows/   CI tests/build and tagged Windows releases
 ```
 
 ## CI
 
-GitHub Actions runs frontend typecheck/build and `cargo test` on Ubuntu, then builds the Windows Tauri binary on `windows-latest`.
+GitHub Actions runs frontend typecheck/build and `cargo test` on Ubuntu, then builds the Windows Tauri installers on `windows-latest`. Pushing a `v*` tag runs the release workflow.

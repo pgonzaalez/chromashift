@@ -100,7 +100,13 @@ pub struct Settings {
     pub auto_switch: bool,
     pub start_with_windows: bool,
     pub restore_on_exit: bool,
+    #[serde(default = "default_minimize_to_tray")]
+    pub minimize_to_tray: bool,
     pub default_profile_id: String,
+}
+
+fn default_minimize_to_tray() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -109,6 +115,7 @@ impl Default for Settings {
             auto_switch: true,
             start_with_windows: false,
             restore_on_exit: true,
+            minimize_to_tray: true,
             default_profile_id: DEFAULT_PROFILE_ID.to_string(),
         }
     }

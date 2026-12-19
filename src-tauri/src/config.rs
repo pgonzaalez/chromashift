@@ -51,6 +51,30 @@ mod tests {
         let loaded = load_from_path(&path).unwrap();
         assert_eq!(loaded.profiles.len(), AppConfig::default().profiles.len());
         assert!(loaded.settings.restore_on_exit);
+        assert!(loaded.settings.minimize_to_tray);
+    }
+
+    #[test]
+    fn missing_minimize_to_tray_defaults_to_true() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.json");
+        std::fs::write(
+            &path,
+            r#"{
+              "profiles": [],
+              "appRules": [],
+              "hotkeys": [],
+              "settings": {
+                "autoSwitch": true,
+                "startWithWindows": false,
+                "restoreOnExit": true,
+                "defaultProfileId": "default"
+              }
+            }"#,
+        )
+        .unwrap();
+        let loaded = load_from_path(&path).unwrap();
+        assert!(loaded.settings.minimize_to_tray);
     }
 
     #[test]
