@@ -1,11 +1,12 @@
 use crate::lut::identity_ramp;
-use crate::models::{DisplayInfo, GammaRamp};
+use crate::models::{resolve_target_display_id, DisplayInfo, GammaRamp};
 use crate::platform::GammaController;
 use std::collections::HashMap;
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CreateDCW, DeleteDC, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+    CreateDCW, DeleteDC, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW,
+    DISPLAY_DEVICEW, HDC, HMONITOR, MONITORINFOEXW,
 };
 use windows::Win32::UI::ColorSystem::{GetDeviceGammaRamp, SetDeviceGammaRamp};
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
@@ -14,6 +15,7 @@ pub struct WindowsGammaController {
     displays: Vec<DisplayTarget>,
     originals: HashMap<String, GammaRamp>,
     last_error: Option<String>,
+    target_id: String,
 }
 
 struct DisplayTarget {
@@ -21,6 +23,10 @@ struct DisplayTarget {
     name: String,
     device: String,
     primary: bool,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
 }
 
 impl WindowsGammaController {
@@ -29,8 +35,10 @@ impl WindowsGammaController {
             displays: Vec::new(),
             originals: HashMap::new(),
             last_error: None,
+            target_id: String::new(),
         };
         controller.refresh_displays();
+        controller.target_id = controller.resolved_target();
         controller
     }
 
@@ -39,6 +47,44 @@ impl WindowsGammaController {
         if self.displays.is_empty() {
             self.last_error = Some("No active displays were enumerated.".into());
         }
+        self.target_id = self.resolved_target();
+    }
+
+    fn display_infos(&self) -> Vec<DisplayInfo> {
+        self.displays
+            .iter()
+            .map(|d| DisplayInfo {
+                id: d.id.clone(),
+                name: d.name.clone(),
+                device_name: d.device.clone(),
+                primary: d.primary,
+                is_primary: d.primary,
+                x: d.x,
+                y: d.y,
+                width: d.width,
+                height: d.height,
+            })
+            .collect()
+    }
+
+    fn resolved_target(&self) -> String {
+        resolve_target_display_id(&self.display_infos(), &self.target_id)
+    }
+
+    fn target_device(&self) -> Option<&DisplayTarget> {
+        let id = self.resolved_target();
+        self.displays
+            .iter()
+            .find(|display| display.id == id || display.device == id)
+    }
+
+    fn restore_device(&self, device: &str, id: &str) -> Result<(), String> {
+        let ramp = self
+            .originals
+            .get(id)
+            .copied()
+            .unwrap_or_else(identity_ramp);
+        write_ramp(device, &ramp)
     }
 }
 
@@ -70,19 +116,10 @@ impl GammaController for WindowsGammaController {
 
     fn apply_ramp(&mut self, ramp: &GammaRamp) -> Result<(), String> {
         self.refresh_displays();
-        let mut applied = 0usize;
-        let mut last_err = None;
-        for display in &self.displays {
-            match write_ramp(&display.device, ramp) {
-                Ok(()) => applied += 1,
-                Err(err) => last_err = Some(err),
-            }
-        }
-        if applied == 0 {
-            Err(last_err.unwrap_or_else(|| "SetDeviceGammaRamp failed on every display.".into()))
-        } else {
-            Ok(())
-        }
+        let Some(device) = self.target_device().map(|target| target.device.clone()) else {
+            return Err("No active displays were enumerated.".into());
+        };
+        write_ramp(&device, ramp)
     }
 
     fn restore(&mut self) -> Result<(), String> {
@@ -92,12 +129,7 @@ impl GammaController for WindowsGammaController {
         self.refresh_displays();
         let mut restored = 0usize;
         for display in &self.displays {
-            let ramp = self
-                .originals
-                .get(&display.id)
-                .copied()
-                .unwrap_or_else(identity_ramp);
-            if write_ramp(&display.device, &ramp).is_ok() {
+            if self.restore_device(&display.device, &display.id).is_ok() {
                 restored += 1;
             }
         }
@@ -108,15 +140,39 @@ impl GammaController for WindowsGammaController {
         }
     }
 
-    fn displays(&self) -> Vec<DisplayInfo> {
-        self.displays
+    fn restore_display(&mut self, display_id: &str) -> Result<(), String> {
+        self.refresh_displays();
+        let Some(display) = self
+            .displays
             .iter()
-            .map(|d| DisplayInfo {
-                id: d.id.clone(),
-                name: d.name.clone(),
-                primary: d.primary,
-            })
-            .collect()
+            .find(|item| item.id == display_id || item.device == display_id)
+        else {
+            return Ok(());
+        };
+        self.restore_device(&display.device, &display.id)
+    }
+
+    fn set_target_display(&mut self, display_id: &str) -> Result<(), String> {
+        self.refresh_displays();
+        let next = resolve_target_display_id(&self.display_infos(), display_id);
+        let previous = self.target_id.clone();
+        if !previous.is_empty() && previous != next {
+            let _ = self.restore_display(&previous);
+        }
+        self.target_id = next;
+        if self.target_id.is_empty() {
+            Err("No active displays were enumerated.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn target_display(&self) -> String {
+        self.resolved_target()
+    }
+
+    fn displays(&self) -> Vec<DisplayInfo> {
+        self.display_infos()
     }
 
     fn available(&self) -> bool {
@@ -129,10 +185,7 @@ impl GammaController for WindowsGammaController {
                 .clone()
                 .unwrap_or_else(|| "Win32 gamma control is unavailable.".into())
         } else {
-            format!(
-                "Win32 SetDeviceGammaRamp on {} display(s).",
-                self.displays.len()
-            )
+            format!("Win32 SetDeviceGammaRamp on {}.", self.target_display())
         }
     }
 }
@@ -162,19 +215,44 @@ unsafe extern "system" fn monitor_enum_proc(
     if GetMonitorInfoW(monitor, &mut info.monitorInfo).as_bool() {
         let device = wchar_to_string(&info.szDevice);
         let primary = info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0;
-        let name = if primary {
-            format!("{device} (primary)")
-        } else {
-            device.clone()
-        };
+        let rect = info.monitorInfo.rcMonitor;
+        let width = (rect.right - rect.left).max(0);
+        let height = (rect.bottom - rect.top).max(0);
+        let name = friendly_monitor_name(&device).unwrap_or_else(|| device.clone());
         targets.push(DisplayTarget {
             id: device.clone(),
             name,
             device,
             primary,
+            x: rect.left,
+            y: rect.top,
+            width,
+            height,
         });
     }
     BOOL(1)
+}
+
+fn friendly_monitor_name(adapter_device: &str) -> Option<String> {
+    let wide: Vec<u16> = adapter_device
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut device = DISPLAY_DEVICEW {
+        cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+        ..Default::default()
+    };
+    let ok = unsafe { EnumDisplayDevicesW(PCWSTR(wide.as_ptr()), 0, &mut device, 0) };
+    if !ok.as_bool() {
+        return None;
+    }
+    let name = wchar_to_string(&device.DeviceString);
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 fn wchar_to_string(buf: &[u16]) -> String {

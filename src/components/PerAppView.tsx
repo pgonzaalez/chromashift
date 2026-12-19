@@ -10,6 +10,7 @@ import {
   type ProcessInfo,
   type RuntimeState,
 } from "../types";
+import LivePreview from "./LivePreview";
 import ColorControls, { formatColorValue } from "./ColorControls";
 import CurvePreview from "./CurvePreview";
 import { IosSwitch, Segmented } from "./IosControls";
@@ -19,8 +20,6 @@ type Props = {
   state: RuntimeState;
   onSaveRules: (rules: AppRule[]) => Promise<void>;
   onToggleAuto: (enabled: boolean) => Promise<void>;
-  onPreview: (adjustments: ColorAdjustments) => Promise<void>;
-  onEndPreview: () => Promise<void>;
 };
 
 type Draft = AppRule;
@@ -29,8 +28,6 @@ export default function PerAppView({
   state,
   onSaveRules,
   onToggleAuto,
-  onPreview,
-  onEndPreview,
 }: Props) {
   const { t } = useI18n();
   const [processes, setProcesses] = useState<ProcessInfo[]>([]);
@@ -61,14 +58,12 @@ export default function PerAppView({
     setDraft(null);
     setNotice(null);
     setExecutable("");
-    await onEndPreview();
   };
 
   const openExisting = (rule: AppRule) => {
     setDraft({ ...rule, adjustments: { ...rule.adjustments } });
     setSheet("edit");
     setNotice(null);
-    void onPreview(adjustmentsFor(rule, state));
   };
 
   const beginDraft = (exe: string, label: string) => {
@@ -93,16 +88,12 @@ export default function PerAppView({
     };
     setDraft(next);
     setNotice(null);
-    void onPreview(next.adjustments);
   };
 
   const updateDraft = (patch: Partial<Draft>) => {
     setDraft((current) => {
       if (!current) return current;
-      const next = { ...current, ...patch };
-      const preview = adjustmentsFor(next, state);
-      void onPreview(preview);
-      return next;
+      return { ...current, ...patch };
     });
   };
 
@@ -117,7 +108,6 @@ export default function PerAppView({
     setSheet(null);
     setDraft(null);
     setExecutable("");
-    await onEndPreview();
   };
 
   const patchRule = async (id: string, patch: Partial<AppRule>) => {
@@ -428,6 +418,7 @@ function RuleEditor({
           </button>
         </div>
       )}
+      <LivePreview adjustments={adjustments} />
       <CurvePreview adjustments={adjustments} theme={state.config.settings.theme} />
     </div>
   );

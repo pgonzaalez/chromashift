@@ -15,9 +15,10 @@ describe("messages", () => {
 
   it("defaults the catalog to Spanish and interpolates values", () => {
     assert.equal(translate("es", "nav.perApp"), "Por aplicación");
+    assert.equal(translate("es", "pending.confirm"), "Confirmar y aplicar");
     assert.equal(
-      translate("en", "updates.ready", { version: "0.2.0" }),
-      "ChromaShift 0.2.0 is ready to install",
+      translate("en", "updates.upToDate", { version: "0.3.0" }),
+      "You're up to date (v0.3.0)",
     );
   });
 });

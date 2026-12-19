@@ -58,6 +58,7 @@ type SliderProps = {
   step: number;
   display: string;
   accent: string;
+  track?: string;
   onChange: (value: number) => void;
 };
 
@@ -69,6 +70,7 @@ export function IosSlider({
   step,
   display,
   accent,
+  track,
   onChange,
 }: SliderProps) {
   const span = max - min || 1;
@@ -80,14 +82,18 @@ export function IosSlider({
         <span className="ios-badge">{display}</span>
       </span>
       <input
-        className="ios-range"
+        className={`ios-range ${track ? "has-track" : ""}`}
         type="range"
         min={min}
         max={max}
         step={step}
         value={value}
         aria-valuetext={display}
-        style={{ ["--accent" as string]: accent, ["--pct" as string]: pct }}
+        style={{
+          ["--accent" as string]: accent,
+          ["--pct" as string]: pct,
+          ["--track-fill" as string]: track ?? "",
+        }}
         onChange={(event) => onChange(Number(event.target.value))}
       />
     </label>

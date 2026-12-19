@@ -4,12 +4,14 @@ ChromaShift is a Windows desktop app that applies color profiles automatically w
 
 On Windows it can:
 
-- Adjust brightness, contrast, gamma (overall or per-channel), and color temperature through Win32 `SetDeviceGammaRamp` / `GetDeviceGammaRamp` on every connected display
+- Adjust brightness, contrast, gamma (overall or per-channel), and color temperature through Win32 `SetDeviceGammaRamp` / `GetDeviceGammaRamp` on the selected display only
 - Raise GPU digital vibrance / saturation through NVIDIA NVAPI (`NvAPI_SetDVCLevel` / `NvAPI_GetDVCInfo`) and AMD ADL (`ADL_Display_Color_Set`), loaded at runtime from `nvapi64.dll` and `atiadlxx.dll`
 - Watch the foreground executable and apply that app's own colors, or a saved profile such as Neutral, Gaming / FPS, Night / Reading, and Cinema. Switching to any other app restores the desktop color unless that app has an active rule of its own
 - Register global shortcuts, live in the system tray, and persist configuration as JSON in the app config directory
 - Switch the whole interface between Spanish and English without restarting. The choice is stored as `language` (`es` by default, or `en`) together with `theme` (`dark` or `light`)
-- Install as a normal Windows desktop app (NSIS `.exe` and MSI), keep a single running instance, and apply signed in-app updates from GitHub Releases
+- Keep a visual multi-monitor picker, a live before/after preview, and an explicit Confirm & Apply step so sliders and presets never write gamma until the user confirms
+- Check GitHub Releases for a newer version on startup and from Settings, then open the Windows installer download in the browser
+- Install as a normal Windows desktop app (NSIS `.exe` and MSI), keep a single running instance, and apply signed in-app updates from GitHub Releases when updater signing is configured
 
 Non-Windows builds compile against stub backends so the UI, config, LUT math, and tests can be developed on Linux or macOS. Hardware color changes require Windows.
 
@@ -66,7 +68,7 @@ Day-to-day CI builds do **not** require updater signing keys. Signed updater art
 
 ## Signed auto-updates (one-time setup)
 
-ChromaShift checks `https://github.com/pgonzaalez/chromashift/releases/latest/download/latest.json` on startup and from **Settings → Check for updates**. Until the signing key is configured, those checks fail silently and the app keeps running.
+ChromaShift queries `https://api.github.com/repos/pgonzaalez/chromashift/releases/latest` shortly after startup and from **Settings → Check for updates**. A newer tag shows a badge on Settings and a download card for the Windows `.exe`. Offline, rate-limit, and 404 responses stay quiet. Signed Tauri updater artifacts remain optional: until the signing key is configured, in-place install is unused and the GitHub check still works.
 
 1. Generate a Tauri updater keypair (keep the private key secret):
 

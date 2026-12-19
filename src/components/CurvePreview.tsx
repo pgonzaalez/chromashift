@@ -69,7 +69,7 @@ export default function CurvePreview({ adjustments, theme }: Props) {
   }, [adjustments, theme]);
 
   return (
-    <div className="ios-card p-4">
+    <div className="glass-card p-4">
       <div className="mb-3 flex items-center justify-between">
         <h3 className="text-[15px] font-semibold">{t("color.curve")}</h3>
         <div className="flex gap-3 text-[11px] font-semibold text-[var(--secondary)]">

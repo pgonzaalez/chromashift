@@ -1,31 +1,36 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  applyProfile,
   appVersion,
-  endPreview,
+  confirmColor,
   getState,
   isTauri,
   listProcesses,
   onState,
-  previewAdjustments,
   quitApp,
   resetDefault,
   saveConfig,
   setAutoSwitch,
   setPreviewForeground,
 } from "./api";
+import ColorStudio from "./components/ColorStudio";
 import KeybindingsView from "./components/KeybindingsView";
+import PendingBar from "./components/PendingBar";
 import PerAppView from "./components/PerAppView";
 import ProfilesView from "./components/ProfilesView";
 import SettingsView from "./components/SettingsView";
-import UpdateBanner from "./components/UpdateBanner";
 import { Segmented } from "./components/IosControls";
+import { ambientAura } from "./colorPreview";
+import {
+  cloneAdjustments,
+  hasPendingChanges,
+  resolveDisplayId,
+} from "./draft";
 import { I18nProvider, useI18n } from "./i18n/context";
 import { localizedProfileName } from "./profiles";
 import type { AppConfig, AppLanguage, ColorAdjustments, ProcessInfo, RuntimeState } from "./types";
-import { checkForAppUpdate, installAppUpdate, type UpdateStatus } from "./updates";
+import { checkForAppUpdate, type UpdateStatus } from "./updates";
 
-type View = "perApp" | "profiles" | "keys" | "settings";
+type View = "color" | "perApp" | "profiles" | "keys" | "settings";
 
 export default function App() {
   const [state, setState] = useState<RuntimeState | null>(null);
@@ -45,11 +50,14 @@ function AppShell({
   setState: (state: RuntimeState | null) => void;
 }) {
   const { t } = useI18n();
-  const [view, setView] = useState<View>("perApp");
+  const [view, setView] = useState<View>("color");
   const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState("0.2.0");
+  const [version, setVersion] = useState("0.3.0");
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ kind: "idle" });
   const [processes, setProcesses] = useState<ProcessInfo[]>([]);
+  const [draftAdjustments, setDraftAdjustments] = useState<ColorAdjustments | null>(null);
+  const [draftDisplayId, setDraftDisplayId] = useState<string>("");
+  const lastApplied = useRef<{ adjustments: ColorAdjustments; displayId: string } | null>(null);
 
   useEffect(() => {
     const theme = state?.config.settings.theme ?? "dark";
@@ -61,22 +69,86 @@ function AppShell({
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     getState()
-      .then(setState)
+      .then((next) => {
+        setState(next);
+        lastApplied.current = {
+          adjustments: cloneAdjustments(next.appliedAdjustments),
+          displayId: next.appliedDisplayId,
+        };
+        setDraftAdjustments(cloneAdjustments(next.appliedAdjustments));
+        setDraftDisplayId(resolveDisplayId(next.backend.displays, next.appliedDisplayId));
+      })
       .catch((err: unknown) => setError(String(err)));
     appVersion()
       .then(setVersion)
       .catch(() => undefined);
-    onState(setState).then((fn) => {
+    onState((next) => {
+      setState(next);
+    }).then((fn) => {
       unlisten = fn;
     });
     if (!isTauri()) {
       void listProcesses().then(setProcesses);
     }
-    void checkForAppUpdate(true).then(setUpdateStatus);
+    const timer = window.setTimeout(() => {
+      void appVersion()
+        .then((current) => checkForAppUpdate(current))
+        .then(setUpdateStatus)
+        .catch(() => undefined);
+    }, 1200);
     return () => {
       unlisten?.();
+      window.clearTimeout(timer);
     };
   }, [setState]);
+
+  useEffect(() => {
+    if (!state || !draftAdjustments) return;
+    const previous = lastApplied.current;
+    const appliedChanged =
+      !previous ||
+      previous.displayId !== state.appliedDisplayId ||
+      JSON.stringify(previous.adjustments) !== JSON.stringify(state.appliedAdjustments);
+    if (!appliedChanged) return;
+    const draftWasClean =
+      !previous ||
+      !hasPendingChanges(
+        draftAdjustments,
+        previous.adjustments,
+        draftDisplayId,
+        previous.displayId,
+      );
+    lastApplied.current = {
+      adjustments: cloneAdjustments(state.appliedAdjustments),
+      displayId: state.appliedDisplayId,
+    };
+    if (draftWasClean) {
+      setDraftAdjustments(cloneAdjustments(state.appliedAdjustments));
+      setDraftDisplayId(resolveDisplayId(state.backend.displays, state.appliedDisplayId));
+    }
+  }, [state, draftAdjustments, draftDisplayId]);
+
+  const appliedAdjustments = state?.appliedAdjustments;
+  const appliedDisplayId = state?.appliedDisplayId;
+  const pending = Boolean(
+    state &&
+      draftAdjustments &&
+      appliedAdjustments &&
+      hasPendingChanges(
+        draftAdjustments,
+        appliedAdjustments,
+        draftDisplayId,
+        appliedDisplayId ?? "",
+      ),
+  );
+
+  useEffect(() => {
+    if (!draftAdjustments || !state) return;
+    const aura = ambientAura(draftAdjustments, state.config.settings.theme);
+    document.documentElement.style.setProperty("--aura-a", aura.a);
+    document.documentElement.style.setProperty("--aura-b", aura.b);
+    document.documentElement.style.setProperty("--aura-c", aura.c);
+  }, [draftAdjustments, state]);
 
   const activeLabel = useMemo(() => {
     if (!state) return "";
@@ -93,26 +165,26 @@ function AppShell({
     setState(await saveConfig(config));
   };
 
-  const runUpdateCheck = async (silent: boolean) => {
+  const runUpdateCheck = async () => {
     setUpdateStatus({ kind: "checking" });
-    setUpdateStatus(await checkForAppUpdate(silent));
+    setUpdateStatus(await checkForAppUpdate(version));
   };
 
-  const installUpdate = async () => {
-    if (updateStatus.kind !== "available") return;
-    const { update, version: nextVersion } = updateStatus;
-    setUpdateStatus({ kind: "downloading", version: nextVersion, progress: 0 });
-    try {
-      await installAppUpdate(update, (progress) => {
-        setUpdateStatus({ kind: "downloading", version: nextVersion, progress });
-      });
-      setUpdateStatus({ kind: "installing", version: nextVersion });
-    } catch {
-      setUpdateStatus({ kind: "error", silent: false, code: "updates.installFailed" });
-    }
+  const confirmDraft = async () => {
+    if (!draftAdjustments) return;
+    const next = await confirmColor(draftAdjustments, draftDisplayId);
+    setState(next);
+    setDraftAdjustments(cloneAdjustments(next.appliedAdjustments));
+    setDraftDisplayId(resolveDisplayId(next.backend.displays, next.appliedDisplayId));
   };
 
-  if (!state) {
+  const discardDraft = () => {
+    if (!state) return;
+    setDraftAdjustments(cloneAdjustments(state.appliedAdjustments));
+    setDraftDisplayId(resolveDisplayId(state.backend.displays, state.appliedDisplayId));
+  };
+
+  if (!state || !draftAdjustments) {
     return (
       <div className="grid h-screen place-items-center bg-black text-[15px] text-white/70">
         {error ?? t("app.starting")}
@@ -120,22 +192,46 @@ function AppShell({
     );
   }
 
-  const titles: Record<View, { title: "perApp.title" | "profiles.title" | "hotkeys.title" | "settings.title"; subtitle: "perApp.subtitle" | "profiles.subtitle" | "hotkeys.subtitle" | "settings.subtitle" }> = {
+  const titles: Record<
+    View,
+    {
+      title: "color.title" | "perApp.title" | "profiles.title" | "hotkeys.title" | "settings.title";
+      subtitle:
+        | "color.subtitle"
+        | "perApp.subtitle"
+        | "profiles.subtitle"
+        | "hotkeys.subtitle"
+        | "settings.subtitle";
+    }
+  > = {
+    color: { title: "color.title", subtitle: "color.subtitle" },
     perApp: { title: "perApp.title", subtitle: "perApp.subtitle" },
     profiles: { title: "profiles.title", subtitle: "profiles.subtitle" },
     keys: { title: "hotkeys.title", subtitle: "hotkeys.subtitle" },
     settings: { title: "settings.title", subtitle: "settings.subtitle" },
   };
 
-  const nav: { id: View; label: "nav.perApp" | "nav.profiles" | "nav.hotkeys" | "nav.settings" }[] = [
+  const nav: {
+    id: View;
+    label: "nav.color" | "nav.perApp" | "nav.profiles" | "nav.hotkeys" | "nav.settings";
+  }[] = [
+    { id: "color", label: "nav.color" },
     { id: "perApp", label: "nav.perApp" },
     { id: "profiles", label: "nav.profiles" },
     { id: "keys", label: "nav.hotkeys" },
     { id: "settings", label: "nav.settings" },
   ];
 
+  const selectedDisplay =
+    state.backend.displays.find((display) => display.id === draftDisplayId) ??
+    state.backend.displays[0];
+  const selectedIndex = Math.max(
+    1,
+    state.backend.displays.findIndex((display) => display.id === selectedDisplay?.id) + 1,
+  );
+
   return (
-    <div data-theme={state.config.settings.theme} className="flex h-screen bg-[var(--bg)] text-[var(--label)]">
+    <div data-theme={state.config.settings.theme} className="app-shell flex h-screen text-[var(--label)]">
       <aside className="ios-sidebar flex w-[232px] shrink-0 flex-col px-3 py-4">
         <div className="px-3 pb-5">
           <div className="text-[20px] font-semibold tracking-[-0.03em]">{t("app.name")}</div>
@@ -151,18 +247,31 @@ function AppShell({
             >
               <NavIcon id={item.id} />
               {t(item.label)}
+              {item.id === "settings" && updateStatus.kind === "available" && (
+                <span className="update-dot" aria-label={t("updates.availableBadge")} />
+              )}
             </button>
           ))}
         </nav>
         <div className="mt-auto space-y-3 px-2 pt-4">
-          <div className="rounded-2xl bg-[var(--fill)] px-3 py-3 text-[12px]">
+          <div className="glass-card px-3 py-3 text-[12px]">
             <div className="text-[var(--secondary)]">{t("app.active")}</div>
             <div className="mt-0.5 truncate text-[14px] font-semibold">{activeLabel}</div>
             <div className="mt-1 text-[var(--secondary)]">
               {state.autoSwitch ? t("app.autoOn") : t("app.autoOff")}
             </div>
           </div>
-          <button type="button" className="ios-pill secondary w-full" onClick={() => void resetDefault().then(setState)}>
+          <button
+            type="button"
+            className="ios-pill secondary w-full"
+            onClick={() =>
+              void resetDefault().then((next) => {
+                setState(next);
+                setDraftAdjustments(cloneAdjustments(next.appliedAdjustments));
+                setDraftDisplayId(resolveDisplayId(next.backend.displays, next.appliedDisplayId));
+              })
+            }
+          >
             {t("app.desktopColor")}
           </button>
           <button type="button" className="ios-pill danger w-full" onClick={() => void quitApp()}>
@@ -171,7 +280,7 @@ function AppShell({
         </div>
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="relative flex min-w-0 flex-1 flex-col">
         <header className="flex items-start justify-between gap-4 px-8 pb-2 pt-6">
           <div className="min-w-0">
             <h1 className="ios-large-title">{t(titles[view].title)}</h1>
@@ -229,34 +338,43 @@ function AppShell({
         {state.lastError && (
           <p className="mx-8 mt-3 truncate text-[12px] text-[var(--orange)]">{state.lastError}</p>
         )}
-        <UpdateBanner
-          status={updateStatus}
-          onInstall={() => void installUpdate()}
-          onDismiss={() => setUpdateStatus({ kind: "idle" })}
-        />
-        <div className="ios-scroll min-h-0 flex-1 px-8 py-4">
+        <div className={`ios-scroll min-h-0 flex-1 px-8 py-4 ${pending ? "pb-28" : ""}`}>
+          {view === "color" && (
+            <ColorStudio
+              state={state}
+              draftAdjustments={draftAdjustments}
+              draftDisplayId={draftDisplayId}
+              onDraftAdjustments={setDraftAdjustments}
+              onDraftDisplay={setDraftDisplayId}
+            />
+          )}
           {view === "perApp" && (
             <PerAppView
               state={state}
               onSaveRules={(appRules) => persist({ ...state.config, appRules })}
               onToggleAuto={async (enabled) => setState(await setAutoSwitch(enabled))}
-              onPreview={async (adjustments: ColorAdjustments) => {
-                await previewAdjustments(adjustments);
-              }}
-              onEndPreview={async () => {
-                setState(await endPreview());
-              }}
             />
           )}
           {view === "profiles" && (
             <ProfilesView
               state={state}
               onSave={(profiles) => persist({ ...state.config, profiles })}
-              onApply={async (profileId) => setState(await applyProfile(profileId))}
-              onPreview={async (adjustments) => {
-                await previewAdjustments(adjustments);
+              onApply={async (profileId) => {
+                const profile = state.config.profiles.find((item) => item.id === profileId);
+                if (!profile) return;
+                setDraftAdjustments({
+                  brightness: profile.brightness,
+                  contrast: profile.contrast,
+                  gamma: profile.gamma,
+                  gammaR: profile.gammaR,
+                  gammaG: profile.gammaG,
+                  gammaB: profile.gammaB,
+                  perChannelGamma: profile.perChannelGamma,
+                  temperature: profile.temperature,
+                  vibrance: profile.vibrance,
+                });
+                setView("color");
               }}
-              onEndPreview={async () => setState(await endPreview())}
             />
           )}
           {view === "keys" && (
@@ -271,10 +389,18 @@ function AppShell({
               version={version}
               updateStatus={updateStatus}
               onSaveSettings={(settings) => persist({ ...state.config, settings })}
-              onCheckUpdates={() => runUpdateCheck(false)}
+              onCheckUpdates={() => runUpdateCheck()}
             />
           )}
         </div>
+        {pending && (
+          <PendingBar
+            display={selectedDisplay}
+            displayIndex={selectedIndex}
+            onConfirm={() => void confirmDraft()}
+            onDiscard={discardDraft}
+          />
+        )}
       </main>
     </div>
   );
@@ -292,6 +418,15 @@ function NavIcon({ id }: { id: View }) {
     strokeLinejoin: "round" as const,
     "aria-hidden": true,
   };
+  if (id === "color") {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 4a8 8 0 0 1 0 16" />
+        <circle cx="12" cy="12" r="2.4" />
+      </svg>
+    );
+  }
   if (id === "perApp") {
     return (
       <svg {...common}>

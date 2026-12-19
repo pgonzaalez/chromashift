@@ -176,6 +176,10 @@ pub struct Settings {
     pub language: AppLanguage,
     #[serde(default)]
     pub theme: AppTheme,
+    /// Device name of the monitor that receives gamma changes, e.g. `\\.\DISPLAY1`.
+    /// Empty means "use the primary display".
+    #[serde(default)]
+    pub target_display_id: String,
 }
 
 fn default_minimize_to_tray() -> bool {
@@ -192,6 +196,7 @@ impl Default for Settings {
             default_profile_id: DEFAULT_PROFILE_ID.to_string(),
             language: AppLanguage::Es,
             theme: AppTheme::Dark,
+            target_display_id: String::new(),
         }
     }
 }
@@ -329,16 +334,75 @@ impl AppConfig {
                 AppColorMode::Profile => profile_ids.iter().any(|id| id == &rule.profile_id),
             }
         });
+        self.settings.target_display_id = self.settings.target_display_id.trim().to_string();
         self
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Pick a connected display for gamma writes. A saved id that is no longer
+/// present falls back to the primary monitor, then to the first enumerated one.
+pub fn resolve_target_display_id(displays: &[DisplayInfo], preferred: &str) -> String {
+    let preferred = preferred.trim();
+    if !preferred.is_empty() {
+        if let Some(display) = displays
+            .iter()
+            .find(|display| display.id == preferred || display.device_name == preferred)
+        {
+            return display.id.clone();
+        }
+    }
+    displays
+        .iter()
+        .find(|display| display.primary || display.is_primary)
+        .or_else(|| displays.first())
+        .map(|display| display.id.clone())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DisplayInfo {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub device_name: String,
     pub primary: bool,
+    #[serde(default)]
+    pub is_primary: bool,
+    #[serde(default)]
+    pub x: i32,
+    #[serde(default)]
+    pub y: i32,
+    #[serde(default)]
+    pub width: i32,
+    #[serde(default)]
+    pub height: i32,
+}
+
+impl DisplayInfo {
+    #[cfg(any(test, not(windows)))]
+    pub fn stub(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        primary: bool,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> Self {
+        let id = id.into();
+        Self {
+            device_name: id.clone(),
+            id,
+            name: name.into(),
+            primary,
+            is_primary: primary,
+            x,
+            y,
+            width,
+            height,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -390,6 +454,10 @@ pub struct RuntimeState {
     pub foreground: Option<ForegroundApp>,
     pub backend: BackendStatus,
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub applied_adjustments: ColorAdjustments,
+    #[serde(default)]
+    pub applied_display_id: String,
 }
 
 pub type GammaRamp = [[u16; 256]; 3];

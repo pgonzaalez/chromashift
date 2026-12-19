@@ -1,10 +1,12 @@
 use super::{GammaController, ProcessMonitor, VibranceController};
+use crate::displays::resolve_connected_target;
 use crate::lut::identity_ramp;
 use crate::models::{DisplayInfo, ForegroundApp, GammaRamp, GpuBackendStatus, ProcessInfo};
+use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 
 pub fn create_gamma_controller() -> Box<dyn GammaController> {
-    Box::new(StubGamma::default())
+    Box::new(StubGamma::new())
 }
 
 pub fn create_vibrance_controller() -> Box<dyn VibranceController> {
@@ -15,35 +17,103 @@ pub fn create_process_monitor() -> Box<dyn ProcessMonitor> {
     Box::new(StubProcessMonitor)
 }
 
-#[derive(Default)]
 struct StubGamma {
     original: Option<GammaRamp>,
-    current: Option<GammaRamp>,
+    current: HashMap<String, GammaRamp>,
+    displays: Vec<DisplayInfo>,
+    target_id: String,
+}
+
+impl StubGamma {
+    fn new() -> Self {
+        let displays = stub_displays();
+        let target_id = resolve_connected_target(&displays, "");
+        Self {
+            original: None,
+            current: HashMap::new(),
+            displays,
+            target_id,
+        }
+    }
+}
+
+fn stub_displays() -> Vec<DisplayInfo> {
+    vec![
+        DisplayInfo::stub(
+            r"\\.\DISPLAY1",
+            "Mock display (non-Windows stub)",
+            true,
+            0,
+            0,
+            1920,
+            1080,
+        ),
+        DisplayInfo::stub(
+            r"\\.\DISPLAY2",
+            "Mock display 2",
+            false,
+            1920,
+            0,
+            2560,
+            1440,
+        ),
+    ]
 }
 
 impl GammaController for StubGamma {
     fn capture_original(&mut self) -> Result<(), String> {
         self.original = Some(identity_ramp());
-        self.current = self.original;
+        self.current.clear();
+        for display in &self.displays {
+            self.current.insert(display.id.clone(), identity_ramp());
+        }
         Ok(())
     }
 
     fn apply_ramp(&mut self, ramp: &GammaRamp) -> Result<(), String> {
-        self.current = Some(*ramp);
+        self.target_id = resolve_connected_target(&self.displays, &self.target_id);
+        if self.target_id.is_empty() {
+            return Err("No active displays were enumerated.".into());
+        }
+        self.current.insert(self.target_id.clone(), *ramp);
         Ok(())
     }
 
     fn restore(&mut self) -> Result<(), String> {
-        self.current = self.original;
+        let ramp = self.original.unwrap_or_else(identity_ramp);
+        for display in &self.displays {
+            self.current.insert(display.id.clone(), ramp);
+        }
         Ok(())
     }
 
+    fn restore_display(&mut self, display_id: &str) -> Result<(), String> {
+        let ramp = self.original.unwrap_or_else(identity_ramp);
+        if let Some(display) = self
+            .displays
+            .iter()
+            .find(|item| item.id == display_id || item.device_name == display_id)
+        {
+            self.current.insert(display.id.clone(), ramp);
+        }
+        Ok(())
+    }
+
+    fn set_target_display(&mut self, display_id: &str) -> Result<(), String> {
+        let next = resolve_connected_target(&self.displays, display_id);
+        if !self.target_id.is_empty() && self.target_id != next {
+            let _ = self.restore_display(&self.target_id.clone());
+        }
+        self.target_id = next;
+        Ok(())
+    }
+
+    fn target_display(&self) -> String {
+        resolve_connected_target(&self.displays, &self.target_id)
+    }
+
     fn displays(&self) -> Vec<DisplayInfo> {
-        vec![DisplayInfo {
-            id: "stub-primary".into(),
-            name: "Mock display (non-Windows stub)".into(),
-            primary: true,
-        }]
+        self.displays.clone()
     }
 
     fn available(&self) -> bool {
@@ -133,5 +203,46 @@ impl ProcessMonitor for StubProcessMonitor {
 
     fn start_watching(&mut self, _tx: Sender<ForegroundApp>) -> Result<(), String> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lut::build_gamma_ramp;
+    use crate::models::ColorAdjustments;
+
+    #[test]
+    fn stub_applies_ramp_only_to_the_selected_display() {
+        let mut gamma = StubGamma::new();
+        gamma.capture_original().unwrap();
+        gamma.set_target_display(r"\\.\DISPLAY2").unwrap();
+        let ramp = build_gamma_ramp(&ColorAdjustments {
+            brightness: 0.7,
+            ..ColorAdjustments::default()
+        });
+        gamma.apply_ramp(&ramp).unwrap();
+        assert_eq!(gamma.current.get(r"\\.\DISPLAY2").copied(), Some(ramp));
+        assert_eq!(
+            gamma.current.get(r"\\.\DISPLAY1").copied(),
+            Some(identity_ramp())
+        );
+    }
+
+    #[test]
+    fn switching_target_restores_the_previous_display() {
+        let mut gamma = StubGamma::new();
+        gamma.capture_original().unwrap();
+        let ramp = build_gamma_ramp(&ColorAdjustments {
+            temperature: 4000,
+            ..ColorAdjustments::default()
+        });
+        gamma.apply_ramp(&ramp).unwrap();
+        gamma.set_target_display(r"\\.\DISPLAY2").unwrap();
+        assert_eq!(
+            gamma.current.get(r"\\.\DISPLAY1").copied(),
+            Some(identity_ramp())
+        );
+        assert_eq!(gamma.target_display(), r"\\.\DISPLAY2");
     }
 }

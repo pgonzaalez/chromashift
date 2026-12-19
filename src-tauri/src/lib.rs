@@ -1,6 +1,7 @@
 mod color_temp;
 mod commands;
 mod config;
+mod displays;
 mod engine;
 mod hotkeys;
 mod lut;
@@ -82,7 +83,10 @@ pub fn run() {
             commands::curve_preview,
             commands::quit_app,
             commands::updater_configured,
-            commands::app_version
+            commands::app_version,
+            commands::confirm_color,
+            commands::check_github_update,
+            commands::open_external_url
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

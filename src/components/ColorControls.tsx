@@ -28,6 +28,7 @@ export default function ColorControls({ value, onChange }: Props) {
         value={value.brightness}
         display={formatColorValue("ratio", value.brightness)}
         accent="#ffd60a"
+        track="linear-gradient(90deg, #1c1c1e 0%, #8e8e93 42%, #fff4c2 100%)"
         onChange={(brightness) => onChange({ brightness })}
       />
       <IosSlider
@@ -38,6 +39,7 @@ export default function ColorControls({ value, onChange }: Props) {
         value={value.contrast}
         display={formatColorValue("ratio", value.contrast)}
         accent="#8e8e93"
+        track="linear-gradient(90deg, #d1d1d6 0%, #8e8e93 50%, #1c1c1e 100%)"
         onChange={(contrast) => onChange({ contrast })}
       />
       <IosSlider
@@ -48,6 +50,7 @@ export default function ColorControls({ value, onChange }: Props) {
         value={value.gamma}
         display={formatColorValue("ratio", value.gamma)}
         accent="#bf5af2"
+        track="linear-gradient(90deg, #3a2060 0%, #bf5af2 48%, #f4d9ff 100%)"
         onChange={(gamma) => onChange({ gamma })}
       />
       <IosSlider
@@ -58,6 +61,7 @@ export default function ColorControls({ value, onChange }: Props) {
         value={value.temperature}
         display={formatColorValue("kelvin", value.temperature)}
         accent="#ff9f0a"
+        track="linear-gradient(90deg, #ff9f0a 0%, #ffe7b0 38%, #f5f7ff 62%, #64d2ff 100%)"
         onChange={(temperature) => onChange({ temperature })}
       />
       <IosSlider
@@ -68,6 +72,7 @@ export default function ColorControls({ value, onChange }: Props) {
         value={value.vibrance}
         display={formatColorValue("percent", value.vibrance)}
         accent="#ff375f"
+        track="linear-gradient(90deg, #8e8e93 0%, #ff9f0a 45%, #ff375f 100%)"
         onChange={(vibrance) => onChange({ vibrance })}
       />
       <div className="flex items-center justify-between gap-4 pt-1">
@@ -88,6 +93,7 @@ export default function ColorControls({ value, onChange }: Props) {
             value={value.gammaR}
             display={formatColorValue("ratio", value.gammaR)}
             accent="#ff453a"
+            track="linear-gradient(90deg, #4a1210 0%, #ff453a 100%)"
             onChange={(gammaR) => onChange({ gammaR })}
           />
           <IosSlider
@@ -98,6 +104,7 @@ export default function ColorControls({ value, onChange }: Props) {
             value={value.gammaG}
             display={formatColorValue("ratio", value.gammaG)}
             accent="#32d74b"
+            track="linear-gradient(90deg, #0f3d1c 0%, #32d74b 100%)"
             onChange={(gammaG) => onChange({ gammaG })}
           />
           <IosSlider
@@ -108,6 +115,7 @@ export default function ColorControls({ value, onChange }: Props) {
             value={value.gammaB}
             display={formatColorValue("ratio", value.gammaB)}
             accent="#0a84ff"
+            track="linear-gradient(90deg, #0a2540 0%, #0a84ff 100%)"
             onChange={(gammaB) => onChange({ gammaB })}
           />
         </div>
