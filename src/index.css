@@ -2,9 +2,9 @@
 
 :root {
   color-scheme: dark;
-  font-family: "Segoe UI", "Inter", system-ui, sans-serif;
-  background: #0b0d12;
-  color: #e8edf7;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  background: #202020;
+  color: #f3f3f3;
 }
 
 html,
@@ -12,7 +12,7 @@ body,
 #root {
   margin: 0;
   min-height: 100%;
-  background: #0b0d12;
+  background: #202020;
 }
 
 body {
@@ -26,9 +26,9 @@ body {
 input[type="range"] {
   appearance: none;
   width: 100%;
-  height: 6px;
+  height: 4px;
   border-radius: 999px;
-  background: #232836;
+  background: #3a3a3a;
   outline: none;
 }
 
@@ -37,8 +37,8 @@ input[type="range"]::-webkit-slider-thumb {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #3ee0c4;
-  border: 2px solid #0b0d12;
+  background: #60cdff;
+  border: 2px solid #202020;
   cursor: pointer;
 }
 
@@ -47,6 +47,6 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2a3142;
+  background: #4a4a4a;
   border-radius: 999px;
 }

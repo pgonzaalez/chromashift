@@ -36,6 +36,7 @@ export type Settings = {
   autoSwitch: boolean;
   startWithWindows: boolean;
   restoreOnExit: boolean;
+  minimizeToTray: boolean;
   defaultProfileId: string;
 };
 

@@ -1,22 +1,43 @@
+import { useState } from "react";
 import type { RuntimeState } from "../types";
+import type { UpdateStatus } from "../updates";
 
 type Props = {
   state: RuntimeState;
+  version: string;
+  updateStatus: UpdateStatus;
   onSaveSettings: (settings: RuntimeState["config"]["settings"]) => Promise<void>;
+  onCheckUpdates: () => Promise<void>;
 };
 
-export default function SettingsView({ state, onSaveSettings }: Props) {
+export default function SettingsView({
+  state,
+  version,
+  updateStatus,
+  onSaveSettings,
+  onCheckUpdates,
+}: Props) {
   const settings = state.config.settings;
+  const [checking, setChecking] = useState(false);
 
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold">Settings</h2>
-      <div className="space-y-3 rounded-2xl border border-[#232836] bg-[#10141c] p-4">
+      <div className="flex items-end justify-between">
+        <h2 className="text-lg font-semibold">Settings</h2>
+        <div className="text-xs text-slate-500">ChromaShift {version}</div>
+      </div>
+      <div className="space-y-3 rounded-lg border border-[#3a3a3a] bg-[#2b2b2b] p-4">
         <Toggle
           label="Start with Windows"
           description="Launch ChromaShift automatically after sign-in."
           checked={settings.startWithWindows}
           onChange={(startWithWindows) => void onSaveSettings({ ...settings, startWithWindows })}
+        />
+        <Toggle
+          label="Minimize to tray when closing"
+          description="Keep ChromaShift running in the notification area instead of quitting."
+          checked={settings.minimizeToTray}
+          onChange={(minimizeToTray) => void onSaveSettings({ ...settings, minimizeToTray })}
         />
         <Toggle
           label="Restore defaults on exit"
@@ -33,7 +54,7 @@ export default function SettingsView({ state, onSaveSettings }: Props) {
         <label className="block space-y-1 text-sm">
           <span className="text-slate-300">Default profile</span>
           <select
-            className="w-full rounded-xl border border-[#232836] bg-[#0b0d12] px-3 py-2"
+            className="w-full rounded-md border border-[#3a3a3a] bg-[#202020] px-3 py-2"
             value={settings.defaultProfileId}
             onChange={(event) =>
               void onSaveSettings({ ...settings, defaultProfileId: event.target.value })
@@ -48,7 +69,34 @@ export default function SettingsView({ state, onSaveSettings }: Props) {
         </label>
       </div>
 
-      <div className="rounded-2xl border border-[#232836] bg-[#10141c] p-4">
+      <div className="rounded-lg border border-[#3a3a3a] bg-[#2b2b2b] p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-medium">Updates</h3>
+            <p className="text-xs text-slate-500">
+              Installed version {version}. Checks GitHub Releases for a signed update.
+            </p>
+          </div>
+          <button
+            className="rounded-md bg-[#60cdff] px-3 py-1.5 text-sm font-medium text-[#003544] disabled:opacity-50"
+            disabled={checking || updateStatus.kind === "downloading"}
+            onClick={() => {
+              setChecking(true);
+              void onCheckUpdates().finally(() => setChecking(false));
+            }}
+          >
+            {checking || updateStatus.kind === "checking" ? "Checking…" : "Check for updates"}
+          </button>
+        </div>
+        {updateStatus.kind === "none" && (
+          <p className="mt-3 text-sm text-slate-300">You are on the latest version.</p>
+        )}
+        {updateStatus.kind === "error" && !updateStatus.silent && (
+          <p className="mt-3 text-sm text-amber-200">{updateStatus.message}</p>
+        )}
+      </div>
+
+      <div className="rounded-lg border border-[#3a3a3a] bg-[#2b2b2b] p-4">
         <h3 className="mb-3 text-sm font-medium">Backend status</h3>
         <div className="space-y-2 text-sm">
           <StatusRow
@@ -98,7 +146,7 @@ function Toggle({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <label className="flex items-start justify-between gap-4 rounded-xl bg-[#0b0d12] px-3 py-3">
+    <label className="flex items-start justify-between gap-4 rounded-md bg-[#202020] px-3 py-3">
       <span>
         <span className="block text-sm text-slate-100">{label}</span>
         <span className="block text-xs text-slate-500">{description}</span>
@@ -115,7 +163,7 @@ function Toggle({
 
 function StatusRow({ label, ok, detail }: { label: string; ok: boolean; detail: string }) {
   return (
-    <div className="rounded-xl bg-[#0b0d12] px-3 py-2">
+    <div className="rounded-md bg-[#202020] px-3 py-2">
       <div className="flex items-center justify-between">
         <span>{label}</span>
         <span className={ok ? "text-teal-300" : "text-amber-300"}>{ok ? "Ready" : "Unavailable"}</span>

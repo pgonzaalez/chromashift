@@ -8,24 +8,41 @@ mod matching;
 mod models;
 mod platform;
 mod tray;
+mod updater;
 
 use engine::Engine;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main_window(app);
+        }));
+    }
+
+    builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
             let (engine, rx) = Engine::initialize(&handle)?;
             hotkeys::sync_from_engine(&handle, &engine)?;
             app.manage(engine.clone());
             tray::setup_tray(&handle)?;
+
+            if let Some(window) = handle.get_webview_window("main") {
+                let version = handle.package_info().version.to_string();
+                let _ = window.set_title(&format!("ChromaShift {version}"));
+            }
 
             if engine.config().settings.start_with_windows {
                 use tauri_plugin_autostart::ManagerExt;
@@ -62,12 +79,21 @@ pub fn run() {
             commands::list_processes,
             commands::get_backend_status,
             commands::curve_preview,
-            commands::quit_app
+            commands::quit_app,
+            commands::updater_configured,
+            commands::app_version
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                let minimize = window
+                    .app_handle()
+                    .try_state::<Engine>()
+                    .map(|engine| engine.config().settings.minimize_to_tray)
+                    .unwrap_or(true);
+                if minimize {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
         })
         .build(tauri::generate_context!())
@@ -110,5 +136,6 @@ mod integration_tests {
         );
         let ramp = build_gamma_ramp(&loaded.default_profile().adjustments);
         assert_eq!(ramp[0].len(), 256);
+        assert!(loaded.settings.minimize_to_tray);
     }
 }

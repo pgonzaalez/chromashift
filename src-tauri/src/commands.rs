@@ -90,6 +90,18 @@ pub fn quit_app(app: AppHandle, engine: State<Engine>) {
     app.exit(0);
 }
 
+#[tauri::command]
+pub fn updater_configured(app: AppHandle) -> bool {
+    crate::updater::pubkey_from_config(app.config())
+        .map(|pubkey| crate::updater::updater_pubkey_configured(&pubkey))
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     let manager = app.autolaunch();
     let currently = manager.is_enabled().unwrap_or(false);
