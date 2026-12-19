@@ -4,16 +4,16 @@ import { localizedProfileName, profileNameFromEditor } from "../profiles";
 import { DEFAULT_ADJUSTMENTS, type ColorAdjustments, type ColorProfile, type RuntimeState } from "../types";
 import ColorControls from "./ColorControls";
 import CurvePreview from "./CurvePreview";
+import LivePreview from "./LivePreview";
+import PresetCards from "./PresetCards";
 
 type Props = {
   state: RuntimeState;
   onSave: (profiles: ColorProfile[]) => Promise<void>;
   onApply: (profileId: string) => Promise<void>;
-  onPreview: (adjustments: ColorAdjustments) => Promise<void>;
-  onEndPreview: () => Promise<void>;
 };
 
-export default function ProfilesView({ state, onSave, onApply, onPreview, onEndPreview }: Props) {
+export default function ProfilesView({ state, onSave, onApply }: Props) {
   const { t } = useI18n();
   const [selectedId, setSelectedId] = useState(
     state.activeProfileId || state.config.profiles[0]?.id || "default",
@@ -34,9 +34,7 @@ export default function ProfilesView({ state, onSave, onApply, onPreview, onEndP
 
   const update = (patch: Partial<ColorProfile>) => {
     if (!editing) return;
-    const next = { ...editing, ...patch };
-    setDraft(next);
-    void onPreview(next);
+    setDraft({ ...editing, ...patch });
   };
 
   const saveDraft = async () => {
@@ -45,7 +43,6 @@ export default function ProfilesView({ state, onSave, onApply, onPreview, onEndP
       profile.id === editing.id ? editing : profile,
     );
     await onSave(profiles);
-    await onEndPreview();
     setDraft(null);
   };
 
@@ -76,7 +73,7 @@ export default function ProfilesView({ state, onSave, onApply, onPreview, onEndP
 
   return (
     <div className="grid h-full grid-cols-[200px_minmax(0,1fr)] gap-4">
-      <aside className="ios-card flex min-h-0 flex-col p-3">
+      <aside className="glass-card flex min-h-0 flex-col p-3">
         <div className="mb-2 flex items-center justify-between px-2 py-1">
           <h2 className="text-[13px] font-semibold uppercase tracking-[0.04em] text-[var(--secondary)]">
             {t("profiles.title")}
@@ -126,7 +123,11 @@ export default function ProfilesView({ state, onSave, onApply, onPreview, onEndP
             {t("profiles.save")}
           </button>
         </div>
-        <div className="ios-card space-y-4 p-4">
+        <PresetCards
+          value={adjustments}
+          onSelect={(next) => update(next)}
+        />
+        <div className="glass-card space-y-4 p-4">
           <ColorControls value={adjustments} onChange={(patch) => update(patch)} />
           <div className="flex flex-wrap gap-2">
             <button
@@ -146,6 +147,7 @@ export default function ProfilesView({ state, onSave, onApply, onPreview, onEndP
             </button>
           </div>
         </div>
+        <LivePreview adjustments={adjustments} />
         <CurvePreview adjustments={adjustments} theme={state.config.settings.theme} />
       </section>
     </div>

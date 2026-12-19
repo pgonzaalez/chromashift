@@ -54,6 +54,7 @@ mod tests {
         assert!(loaded.settings.minimize_to_tray);
         assert_eq!(loaded.settings.language, crate::models::AppLanguage::Es);
         assert_eq!(loaded.settings.theme, crate::models::AppTheme::Dark);
+        assert!(loaded.settings.target_display_id.is_empty());
     }
 
     #[test]

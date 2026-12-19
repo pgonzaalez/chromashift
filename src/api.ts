@@ -114,8 +114,27 @@ export async function updaterConfigured(): Promise<boolean> {
 }
 
 export async function appVersion(): Promise<string> {
-  if (!isTauri()) return "0.2.0";
+  if (!isTauri()) return "0.3.0";
   return invoke("app_version");
+}
+
+export async function confirmColor(
+  adjustments: ColorAdjustments,
+  displayId: string,
+): Promise<RuntimeState> {
+  if (!isTauri()) {
+    const resolved =
+      preview.backend.displays.find((display) => display.id === displayId)?.id ??
+      preview.backend.displays.find((display) => display.primary)?.id ??
+      displayId;
+    preview.config.settings.targetDisplayId = resolved;
+    preview.appliedDisplayId = resolved;
+    preview.appliedAdjustments = { ...adjustments };
+    preview.activeSource = "manual";
+    preview.activeRuleId = null;
+    return cloneState();
+  }
+  return invoke("confirm_color", { adjustments, displayId });
 }
 
 export async function setPreviewForeground(app: ForegroundApp): Promise<RuntimeState> {
@@ -215,6 +234,7 @@ function createPreviewState(): RuntimeState {
         defaultProfileId: "default",
         language: "es",
         theme: "dark",
+        targetDisplayId: "\\\\.\\DISPLAY1",
       },
     },
     activeProfileId: "default",
@@ -233,9 +253,26 @@ function createPreviewState(): RuntimeState {
         "Gamma ramp control is available on Windows via SetDeviceGammaRamp. This build is using the development stub.",
       displays: [
         {
-          id: "stub-primary",
+          id: "\\\\.\\DISPLAY1",
           name: "Mock display (non-Windows stub)",
+          deviceName: "\\\\.\\DISPLAY1",
           primary: true,
+          isPrimary: true,
+          x: 0,
+          y: 0,
+          width: 1920,
+          height: 1080,
+        },
+        {
+          id: "\\\\.\\DISPLAY2",
+          name: "Mock display 2",
+          deviceName: "\\\\.\\DISPLAY2",
+          primary: false,
+          isPrimary: false,
+          x: 1920,
+          y: 0,
+          width: 2560,
+          height: 1440,
         },
       ],
       gpuBackends: [
@@ -254,6 +291,8 @@ function createPreviewState(): RuntimeState {
       ],
     },
     lastError: null,
+    appliedAdjustments: { ...DEFAULT_ADJUSTMENTS },
+    appliedDisplayId: "\\\\.\\DISPLAY1",
   };
   return state;
 }

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { backendMessageKey, gammaDisplayCount } from "../backendText";
+import { displayResolution, displayTitle } from "../draft";
 import { useI18n } from "../i18n/context";
 import type { MessageKey } from "../i18n/messages";
 import { localizedProfileName } from "../profiles";
 import type { AppLanguage, AppTheme, RuntimeState } from "../types";
-import type { UpdateStatus } from "../updates";
+import { openUpdateDownload, type UpdateStatus } from "../updates";
 import { IosSwitch, Segmented } from "./IosControls";
 
 type Props = {
@@ -22,7 +23,7 @@ export default function SettingsView({
   onSaveSettings,
   onCheckUpdates,
 }: Props) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const settings = state.config.settings;
   const [checking, setChecking] = useState(false);
 
@@ -32,7 +33,7 @@ export default function SettingsView({
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <section className="ios-group">
+      <section className="glass-card">
         <div className="space-y-3 px-4 py-4">
           <div className="flex items-center justify-between gap-4">
             <div>
@@ -69,7 +70,7 @@ export default function SettingsView({
         </div>
       </section>
 
-      <section className="ios-group">
+      <section className="glass-card">
         <SettingToggle
           label={t("settings.startTitle")}
           description={t("settings.startBody")}
@@ -111,7 +112,7 @@ export default function SettingsView({
         </label>
       </section>
 
-      <section className="ios-card p-4">
+      <section className="glass-card p-4">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h3 className="text-[15px] font-semibold">{t("updates.title")}</h3>
@@ -122,7 +123,7 @@ export default function SettingsView({
           <button
             type="button"
             className="ios-pill"
-            disabled={checking || updateStatus.kind === "downloading" || updateStatus.kind === "installing"}
+            disabled={checking || updateStatus.kind === "checking"}
             onClick={() => {
               setChecking(true);
               void onCheckUpdates().finally(() => setChecking(false));
@@ -131,12 +132,49 @@ export default function SettingsView({
             {checking || updateStatus.kind === "checking" ? t("updates.checking") : t("updates.check")}
           </button>
         </div>
-        {updateStatus.kind === "none" && (
-          <p className="mt-3 text-[14px]">{t("updates.none")}</p>
+        {updateStatus.kind === "available" && (
+          <div className="update-card mt-4">
+            <div className="text-[16px] font-semibold">
+              {t("updates.availableTitle", {
+                current: updateStatus.currentVersion,
+                version: updateStatus.version,
+              })}
+            </div>
+            {updateStatus.releaseDate && (
+              <p className="mt-1 text-[12px] text-[var(--secondary)]">
+                {t("updates.releaseDate", {
+                  date: new Date(updateStatus.releaseDate).toLocaleString(language),
+                })}
+              </p>
+            )}
+            <p className="mt-2 text-[13px] leading-5 text-[var(--secondary)]">
+              {updateStatus.notes || t("updates.notesFallback")}
+            </p>
+            <button
+              type="button"
+              className="ios-pill mt-3"
+              onClick={() => void openUpdateDownload(updateStatus.downloadUrl)}
+            >
+              {t("updates.download")}
+            </button>
+          </div>
+        )}
+        {updateStatus.kind === "current" && (
+          <p className="mt-3 text-[14px]">
+            {t("updates.upToDate", { version: updateStatus.version })}
+            <span className="mt-1 block text-[12px] text-[var(--secondary)]">
+              {t("updates.lastChecked", {
+                time: new Date(updateStatus.checkedAt).toLocaleString(language),
+              })}
+            </span>
+          </p>
+        )}
+        {updateStatus.kind === "unavailable" && (
+          <p className="mt-3 text-[13px] text-[var(--secondary)]">{t("updates.unavailable")}</p>
         )}
       </section>
 
-      <section className="ios-card p-4">
+      <section className="glass-card p-4">
         <h3 className="mb-3 text-[15px] font-semibold">{t("backend.title")}</h3>
         <div className="ios-group">
           <StatusRow
@@ -162,10 +200,11 @@ export default function SettingsView({
           {t("backend.displays")}
         </h4>
         <ul className="space-y-1 text-[14px]">
-          {state.backend.displays.map((display) => (
+          {state.backend.displays.map((display, index) => (
             <li key={display.id}>
-              {localizeDetail(display.name, t)}
-              {display.primary ? ` · ${t("backend.primary")}` : ""}
+              {displayTitle(display, index + 1, language)} · {displayResolution(display)}
+              {display.primary || display.isPrimary ? ` · ${t("backend.primary")}` : ""}
+              {display.id === state.appliedDisplayId ? ` · ${t("display.active")}` : ""}
             </li>
           ))}
         </ul>
@@ -218,6 +257,6 @@ function localizeDetail(
   const key = backendMessageKey(detail);
   if (key) return t(key);
   const count = gammaDisplayCount(detail);
-  if (count) return t("backend.gammaDisplays", { count });
+  if (count) return t("backend.gammaTarget", { target: count });
   return detail;
 }

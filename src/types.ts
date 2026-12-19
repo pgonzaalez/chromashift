@@ -49,6 +49,7 @@ export type Settings = {
   defaultProfileId: string;
   language: AppLanguage;
   theme: AppTheme;
+  targetDisplayId: string;
 };
 
 export type AppConfig = {
@@ -61,7 +62,13 @@ export type AppConfig = {
 export type DisplayInfo = {
   id: string;
   name: string;
+  deviceName: string;
   primary: boolean;
+  isPrimary: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 };
 
 export type GpuBackendStatus = {
@@ -103,6 +110,8 @@ export type RuntimeState = {
   foreground: ForegroundApp | null;
   backend: BackendStatus;
   lastError: string | null;
+  appliedAdjustments: ColorAdjustments;
+  appliedDisplayId: string;
 };
 
 export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {

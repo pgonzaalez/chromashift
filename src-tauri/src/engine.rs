@@ -1,4 +1,5 @@
 use crate::config::{config_file_path, load_or_default, save_to_path};
+use crate::displays::resolve_connected_target;
 use crate::lut::build_gamma_ramp;
 use crate::matching::{resolve_foreground, ResolvedColor};
 use crate::models::{
@@ -27,6 +28,7 @@ pub struct EngineInner {
     pub vibrance: Box<dyn VibranceController>,
     pub processes: Box<dyn ProcessMonitor>,
     pub previewing: bool,
+    pub applied_adjustments: ColorAdjustments,
 }
 
 #[derive(Clone)]
@@ -50,6 +52,9 @@ impl Engine {
 
         let _ = gamma.capture_original();
         let _ = vibrance.capture_original();
+        let target =
+            resolve_connected_target(&gamma.displays(), &config.settings.target_display_id);
+        let _ = gamma.set_target_display(&target);
 
         let (tx, rx) = mpsc::channel();
         let _ = processes.start_watching(tx);
@@ -70,6 +75,7 @@ impl Engine {
                 vibrance,
                 processes,
                 previewing: false,
+                applied_adjustments: ColorAdjustments::default(),
             })),
         };
 
@@ -99,6 +105,8 @@ impl Engine {
             foreground: inner.foreground.clone(),
             backend: backend_status(inner.gamma.as_ref(), inner.vibrance.as_ref()),
             last_error: inner.last_error.clone(),
+            applied_adjustments: inner.applied_adjustments.clone(),
+            applied_display_id: inner.gamma.target_display(),
         }
     }
 
@@ -129,19 +137,34 @@ impl Engine {
 
     pub fn preview_adjustments(
         &self,
-        adjustments: ColorAdjustments,
+        _adjustments: ColorAdjustments,
     ) -> Result<RuntimeState, String> {
-        let mut inner = self.inner.lock();
-        inner.previewing = true;
-        apply_adjustments_locked(&mut inner, &adjustments)?;
-        drop(inner);
+        // Hardware gamma is never written from a live preview. The UI renders
+        // pending brightness/contrast/gamma/temperature locally until Confirm.
         Ok(self.snapshot())
     }
 
     pub fn end_preview(&self) -> Result<RuntimeState, String> {
         let mut inner = self.inner.lock();
         inner.previewing = false;
-        reapply_current_locked(&mut inner)?;
+        drop(inner);
+        Ok(self.snapshot())
+    }
+
+    pub fn confirm_color(
+        &self,
+        adjustments: ColorAdjustments,
+        display_id: String,
+    ) -> Result<RuntimeState, String> {
+        let mut inner = self.inner.lock();
+        inner.previewing = false;
+        let resolved = resolve_connected_target(&inner.gamma.displays(), &display_id);
+        inner.gamma.set_target_display(&resolved)?;
+        inner.config.settings.target_display_id = resolved;
+        save_to_path(&inner.config_path, &inner.config).map_err(|e| e.to_string())?;
+        inner.active_rule_id = None;
+        inner.active_source = ActiveColorSource::Manual;
+        apply_adjustments_locked(&mut inner, &adjustments)?;
         drop(inner);
         Ok(self.snapshot())
     }
@@ -329,14 +352,16 @@ fn apply_adjustments_locked(
     inner: &mut EngineInner,
     adjustments: &ColorAdjustments,
 ) -> Result<(), String> {
-    let ramp = build_gamma_ramp(adjustments);
+    let clamped = adjustments.clone().clamped();
+    let ramp = build_gamma_ramp(&clamped);
     let mut errors = Vec::new();
     if let Err(err) = inner.gamma.apply_ramp(&ramp) {
         errors.push(err);
     }
-    if let Err(err) = inner.vibrance.apply_vibrance(adjustments.vibrance) {
+    if let Err(err) = inner.vibrance.apply_vibrance(clamped.vibrance) {
         errors.push(err);
     }
+    inner.applied_adjustments = clamped;
     if errors.is_empty() {
         inner.last_error = None;
         Ok(())

@@ -2,6 +2,7 @@ use crate::engine::Engine;
 use crate::hotkeys;
 use crate::models::{AppConfig, BackendStatus, ColorAdjustments, ProcessInfo, RuntimeState};
 use crate::tray;
+use crate::updater::GithubUpdateCheck;
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -100,6 +101,30 @@ pub fn updater_configured(app: AppHandle) -> bool {
 #[tauri::command]
 pub fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
+}
+
+#[tauri::command]
+pub fn confirm_color(
+    app: AppHandle,
+    engine: State<Engine>,
+    adjustments: ColorAdjustments,
+    display_id: String,
+) -> Result<RuntimeState, String> {
+    let state = engine.confirm_color(adjustments, display_id)?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub async fn check_github_update(app: AppHandle) -> GithubUpdateCheck {
+    let version = app.package_info().version.to_string();
+    crate::updater::fetch_latest_release(&version).await
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    crate::updater::open_external_url(&url)
 }
 
 fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
