@@ -8,11 +8,17 @@ export type ColorAdjustments = {
   perChannelGamma: boolean;
   temperature: number;
   vibrance: number;
+  gainR: number;
+  gainG: number;
+  gainB: number;
 };
 
 export type ColorProfile = ColorAdjustments & {
   id: string;
   name: string;
+  builtin: boolean;
+  accent: string;
+  icon: string;
 };
 
 export type AppColorMode = "profile" | "custom";
@@ -50,6 +56,23 @@ export type Settings = {
   language: AppLanguage;
   theme: AppTheme;
   targetDisplayId: string;
+  bypass: boolean;
+};
+
+export type MonitorAssignment = {
+  displayId: string;
+  profileId: string;
+  adjustments: ColorAdjustments;
+  source: ActiveColorSource;
+};
+
+export type ScheduleSettings = {
+  enabled: boolean;
+  dayProfileId: string;
+  nightProfileId: string;
+  nightStart: string;
+  nightEnd: string;
+  displayIds: string[];
 };
 
 export type AppConfig = {
@@ -57,6 +80,8 @@ export type AppConfig = {
   appRules: AppRule[];
   hotkeys: HotkeyBinding[];
   settings: Settings;
+  monitorAssignments: MonitorAssignment[];
+  schedule: ScheduleSettings;
 };
 
 export type DisplayInfo = {
@@ -112,6 +137,9 @@ export type RuntimeState = {
   lastError: string | null;
   appliedAdjustments: ColorAdjustments;
   appliedDisplayId: string;
+  bypass: boolean;
+  schedulePeriod: "day" | "night" | null;
+  scheduleNextSwitch: string | null;
 };
 
 export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
@@ -124,4 +152,31 @@ export const DEFAULT_ADJUSTMENTS: ColorAdjustments = {
   perChannelGamma: false,
   temperature: 6500,
   vibrance: 0,
+  gainR: 1,
+  gainG: 1,
+  gainB: 1,
 };
+
+export const DEFAULT_SCHEDULE: ScheduleSettings = {
+  enabled: false,
+  dayProfileId: "default",
+  nightProfileId: "night",
+  nightStart: "21:00",
+  nightEnd: "07:00",
+  displayIds: [],
+};
+
+export const BUILTIN_PROFILE_IDS = ["default", "gaming", "night", "cinema"] as const;
+
+export const PROFILE_ACCENTS = [
+  "#0a84ff",
+  "#32d74b",
+  "#ff9f0a",
+  "#bf5af2",
+  "#ff375f",
+  "#64d2ff",
+  "#ffd60a",
+  "#8e8e93",
+] as const;
+
+export const PROFILE_ICONS = ["spark", "moon", "game", "film", "circle", "sun", "eye", "star"] as const;

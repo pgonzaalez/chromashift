@@ -1,7 +1,13 @@
 import { DEFAULT_ADJUSTMENTS, type ColorAdjustments, type DisplayInfo } from "./types";
 
 export function cloneAdjustments(value: ColorAdjustments): ColorAdjustments {
-  return { ...value };
+  return {
+    ...DEFAULT_ADJUSTMENTS,
+    ...value,
+    gainR: value.gainR ?? DEFAULT_ADJUSTMENTS.gainR,
+    gainG: value.gainG ?? DEFAULT_ADJUSTMENTS.gainG,
+    gainB: value.gainB ?? DEFAULT_ADJUSTMENTS.gainB,
+  };
 }
 
 export function adjustmentsEqual(a: ColorAdjustments, b: ColorAdjustments): boolean {
@@ -14,7 +20,10 @@ export function adjustmentsEqual(a: ColorAdjustments, b: ColorAdjustments): bool
     a.gammaB === b.gammaB &&
     a.perChannelGamma === b.perChannelGamma &&
     a.temperature === b.temperature &&
-    a.vibrance === b.vibrance
+    a.vibrance === b.vibrance &&
+    a.gainR === b.gainR &&
+    a.gainG === b.gainG &&
+    a.gainB === b.gainB
   );
 }
 

@@ -1,6 +1,8 @@
+use crate::backup::{export_backup, parse_backup};
 use crate::engine::Engine;
 use crate::hotkeys;
 use crate::models::{AppConfig, BackendStatus, ColorAdjustments, ProcessInfo, RuntimeState};
+use crate::safety::is_extreme_adjustments;
 use crate::tray;
 use crate::updater::GithubUpdateCheck;
 use tauri::{AppHandle, State};
@@ -111,6 +113,65 @@ pub fn confirm_color(
     display_id: String,
 ) -> Result<RuntimeState, String> {
     let state = engine.confirm_color(adjustments, display_id)?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn revert_display(
+    app: AppHandle,
+    engine: State<Engine>,
+    display_id: String,
+    adjustments: ColorAdjustments,
+    profile_id: String,
+) -> Result<RuntimeState, String> {
+    let state = engine.revert_display(display_id, adjustments, profile_id)?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn reset_all_displays(app: AppHandle, engine: State<Engine>) -> Result<RuntimeState, String> {
+    let state = engine.reset_all_displays()?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn set_bypass(
+    app: AppHandle,
+    engine: State<Engine>,
+    enabled: bool,
+) -> Result<RuntimeState, String> {
+    let state = engine.set_bypass(enabled)?;
+    tray::refresh_tray(&app);
+    engine.emit_state(&app);
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn is_extreme_color(adjustments: ColorAdjustments) -> bool {
+    is_extreme_adjustments(&adjustments)
+}
+
+#[tauri::command]
+pub fn export_config(engine: State<Engine>) -> Result<String, String> {
+    export_backup(&engine.config())
+}
+
+#[tauri::command]
+pub fn import_config(
+    app: AppHandle,
+    engine: State<Engine>,
+    json: String,
+) -> Result<RuntimeState, String> {
+    let config = parse_backup(&json)?;
+    apply_autostart(&app, config.settings.start_with_windows)?;
+    let state = engine.import_config(config)?;
+    hotkeys::sync_from_engine(&app, &engine)?;
     tray::refresh_tray(&app);
     engine.emit_state(&app);
     Ok(state)

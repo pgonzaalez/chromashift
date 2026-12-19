@@ -49,9 +49,9 @@ export function previewOverlay(adjustments: ColorAdjustments): string {
   const cool = Math.max(0, tint.b - tint.r);
   const gammaLift = Math.min(0.28, Math.max(-0.22, (gamma - 1) * 0.18));
   const alpha = Math.min(0.42, 0.08 + warmth * 0.28 + cool * 0.22 + Math.abs(gammaLift));
-  const r = Math.round(255 * Math.min(1, tint.r));
-  const g = Math.round(255 * Math.min(1, tint.g + gammaLift));
-  const b = Math.round(255 * Math.min(1, tint.b));
+  const r = Math.round(255 * Math.min(1, tint.r * (adjustments.gainR ?? 1)));
+  const g = Math.round(255 * Math.min(1, (tint.g + gammaLift) * (adjustments.gainG ?? 1)));
+  const b = Math.round(255 * Math.min(1, tint.b * (adjustments.gainB ?? 1)));
   return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
 }
 

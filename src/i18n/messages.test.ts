@@ -16,6 +16,9 @@ describe("messages", () => {
   it("defaults the catalog to Spanish and interpolates values", () => {
     assert.equal(translate("es", "nav.perApp"), "Por aplicación");
     assert.equal(translate("es", "pending.confirm"), "Confirmar y aplicar");
+    assert.equal(translate("es", "safety.title"), "¿Mantener estos cambios?");
+    assert.equal(translate("en", "safety.title"), "Keep these changes?");
+    assert.equal(translate("es", "display.resetAll"), "Aplicar neutro a todas las pantallas");
     assert.equal(
       translate("en", "updates.upToDate", { version: "0.3.0" }),
       "You're up to date (v0.3.0)",

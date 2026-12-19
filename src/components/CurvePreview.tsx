@@ -1,93 +1,79 @@
-import { useEffect, useRef } from "react";
-import type { ColorAdjustments } from "../types";
-import { curvePreview } from "../api";
+import { useMemo } from "react";
+import { curvePoints } from "../lut";
 import { useI18n } from "../i18n/context";
+import type { ColorAdjustments } from "../types";
 
 type Props = {
   adjustments: ColorAdjustments;
   theme: "dark" | "light";
 };
 
+const WIDTH = 560;
+const HEIGHT = 196;
+const PAD = 10;
+
 export default function CurvePreview({ adjustments, theme }: Props) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { t } = useI18n();
+  const points = useMemo(() => curvePoints(adjustments), [adjustments]);
+  const plotW = WIDTH - PAD * 2;
+  const plotH = HEIGHT - PAD * 2;
+  const grid = theme === "light" ? "rgba(60,60,67,0.16)" : "rgba(84,84,88,0.45)";
+  const canvas = theme === "light" ? "#ffffff" : "#141416";
+  const neutral = theme === "light" ? "rgba(60,60,67,0.28)" : "rgba(235,235,245,0.22)";
 
-  useEffect(() => {
-    let cancelled = false;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const draw = (points: [number, number, number][]) => {
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      const width = canvas.width;
-      const height = canvas.height;
-      ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = theme === "light" ? "#ffffff" : "#141416";
-      ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = theme === "light" ? "rgba(60,60,67,0.16)" : "rgba(84,84,88,0.45)";
-      ctx.lineWidth = 1;
-      for (let i = 1; i < 4; i += 1) {
-        const x = (width / 4) * i;
-        const y = (height / 4) * i;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
-      }
-      const colors = ["#ff453a", "#32d74b", "#0a84ff"];
-      colors.forEach((color, channel) => {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2.4;
-        ctx.lineJoin = "round";
-        ctx.beginPath();
-        points.forEach((point, index) => {
-          const x = (index / 255) * width;
-          const y = height - point[channel] * height;
-          if (index === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-      });
-    };
-
-    curvePreview(adjustments)
-      .then((points) => {
-        if (!cancelled) draw(points);
+  const pathFor = (channel: 0 | 1 | 2) =>
+    points
+      .map((point, index) => {
+        const x = PAD + (index / 255) * plotW;
+        const y = PAD + (1 - point[channel]) * plotH;
+        return `${index === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`;
       })
-      .catch(() => {
-        if (!cancelled) draw(fallbackCurve(adjustments));
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [adjustments, theme]);
+      .join(" ");
 
   return (
     <div className="glass-card p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-[15px] font-semibold">{t("color.curve")}</h3>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <div>
+          <h3 className="text-[15px] font-semibold">{t("color.curve")}</h3>
+          <p className="text-[12px] text-[var(--secondary)]">{t("color.curveHint")}</p>
+        </div>
         <div className="flex gap-3 text-[11px] font-semibold text-[var(--secondary)]">
           <span className="text-[#ff453a]">R</span>
           <span className="text-[#32d74b]">G</span>
           <span className="text-[#0a84ff]">B</span>
+          <span>{t("color.neutralRef")}</span>
         </div>
       </div>
-      <canvas ref={canvasRef} width={560} height={180} className="h-[180px] w-full rounded-2xl" />
+      <svg
+        className="curve-svg h-[196px] w-full rounded-2xl"
+        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        role="img"
+        aria-label={t("color.curve")}
+      >
+        <rect width={WIDTH} height={HEIGHT} rx="16" fill={canvas} />
+        {[1, 2, 3].map((step) => {
+          const x = PAD + (plotW / 4) * step;
+          const y = PAD + (plotH / 4) * step;
+          return (
+            <g key={step} stroke={grid} strokeWidth="1">
+              <line x1={x} y1={PAD} x2={x} y2={HEIGHT - PAD} />
+              <line x1={PAD} y1={y} x2={WIDTH - PAD} y2={y} />
+            </g>
+          );
+        })}
+        <line
+          x1={PAD}
+          y1={HEIGHT - PAD}
+          x2={WIDTH - PAD}
+          y2={PAD}
+          stroke={neutral}
+          strokeWidth="1.4"
+          strokeDasharray="4 5"
+        />
+        <path d={pathFor(0)} fill="none" stroke="#ff453a" strokeWidth="2.4" strokeLinejoin="round" />
+        <path d={pathFor(1)} fill="none" stroke="#32d74b" strokeWidth="2.4" strokeLinejoin="round" />
+        <path d={pathFor(2)} fill="none" stroke="#0a84ff" strokeWidth="2.4" strokeLinejoin="round" />
+      </svg>
     </div>
   );
-}
-
-function fallbackCurve(adjustments: ColorAdjustments): [number, number, number][] {
-  return Array.from({ length: 256 }, (_, index) => {
-    const x = index / 255;
-    const y = Math.min(1, Math.max(0, ((x - 0.5) * adjustments.contrast + 0.5) * adjustments.brightness));
-    const g = Math.pow(y, 1 / Math.max(adjustments.gamma, 0.05));
-    return [g, g, g];
-  });
 }

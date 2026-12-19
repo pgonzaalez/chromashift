@@ -49,6 +49,9 @@ export function isNeutralAdjustments(value: {
   temperature: number;
   vibrance: number;
   perChannelGamma: boolean;
+  gainR?: number;
+  gainG?: number;
+  gainB?: number;
 }): boolean {
   return (
     value.brightness === 1 &&
@@ -56,6 +59,9 @@ export function isNeutralAdjustments(value: {
     value.gamma === 1 &&
     value.temperature === 6500 &&
     value.vibrance === 0 &&
-    !value.perChannelGamma
+    !value.perChannelGamma &&
+    (value.gainR ?? 1) === 1 &&
+    (value.gainG ?? 1) === 1 &&
+    (value.gainB ?? 1) === 1
   );
 }

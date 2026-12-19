@@ -122,6 +122,18 @@ impl GammaController for WindowsGammaController {
         write_ramp(&device, ramp)
     }
 
+    fn apply_ramp_to(&mut self, display_id: &str, ramp: &GammaRamp) -> Result<(), String> {
+        self.refresh_displays();
+        let Some(display) = self
+            .displays
+            .iter()
+            .find(|item| item.id == display_id || item.device == display_id)
+        else {
+            return Err(format!("Display {display_id} is not connected."));
+        };
+        write_ramp(&display.device, ramp)
+    }
+
     fn restore(&mut self) -> Result<(), String> {
         if self.originals.is_empty() {
             return self.apply_ramp(&identity_ramp());
@@ -154,12 +166,9 @@ impl GammaController for WindowsGammaController {
 
     fn set_target_display(&mut self, display_id: &str) -> Result<(), String> {
         self.refresh_displays();
-        let next = resolve_target_display_id(&self.display_infos(), display_id);
-        let previous = self.target_id.clone();
-        if !previous.is_empty() && previous != next {
-            let _ = self.restore_display(&previous);
-        }
-        self.target_id = next;
+        // Independent per-monitor profiles: switching the editor target must not
+        // restore the previous display's gamma ramp.
+        self.target_id = resolve_target_display_id(&self.display_infos(), display_id);
         if self.target_id.is_empty() {
             Err("No active displays were enumerated.".into())
         } else {

@@ -23,7 +23,14 @@ pub fn clamp_windows_gamma_value(index: usize, value: i32) -> u16 {
     value.clamp(min, max) as u16
 }
 
-fn apply_curve(sample: f32, brightness: f32, contrast: f32, gamma: f32, tint: f32) -> f32 {
+fn apply_curve(
+    sample: f32,
+    brightness: f32,
+    contrast: f32,
+    gamma: f32,
+    tint: f32,
+    gain: f32,
+) -> f32 {
     let mut y = sample;
     y = (y - 0.5) * contrast + 0.5;
     y *= brightness;
@@ -31,6 +38,7 @@ fn apply_curve(sample: f32, brightness: f32, contrast: f32, gamma: f32, tint: f3
     let safe_gamma = gamma.max(0.05);
     y = y.powf(1.0 / safe_gamma);
     y *= tint;
+    y *= gain;
     y.clamp(0.0, 1.0)
 }
 
@@ -56,6 +64,7 @@ pub fn build_gamma_ramp(adjustments: &ColorAdjustments) -> GammaRamp {
     let mut ramp = [[0u16; 256]; 3];
     let gammas = [gamma_r, gamma_g, gamma_b];
     let tints = [tint_r, tint_g, tint_b];
+    let gains = [adj.gain_r, adj.gain_g, adj.gain_b];
     for (channel, ramp_channel) in ramp.iter_mut().enumerate() {
         for (i, slot) in ramp_channel.iter_mut().enumerate() {
             let x = i as f32 / 255.0;
@@ -65,6 +74,7 @@ pub fn build_gamma_ramp(adjustments: &ColorAdjustments) -> GammaRamp {
                 adj.contrast,
                 gammas[channel],
                 tints[channel],
+                gains[channel],
             );
             let raw = (value * 65535.0).round() as i32;
             *slot = clamp_windows_gamma_value(i, raw);
@@ -178,5 +188,29 @@ mod tests {
         let ramp = identity_ramp();
         assert_eq!(ramp[0][0], 0);
         assert_eq!(ramp[1][255], 65535);
+    }
+
+    #[test]
+    fn rgb_gain_scales_each_channel() {
+        let ramp = build_gamma_ramp(&ColorAdjustments {
+            gain_r: 1.20,
+            gain_g: 1.00,
+            gain_b: 0.50,
+            ..ColorAdjustments::default()
+        });
+        assert!(ramp[0][200] > ramp[1][200]);
+        assert!(ramp[1][200] > ramp[2][200]);
+    }
+
+    #[test]
+    fn default_gain_matches_legacy_identity() {
+        let ramp = build_gamma_ramp(&ColorAdjustments::default());
+        let identity = identity_ramp();
+        for channel in 0..3 {
+            for i in 0..256 {
+                let delta = (ramp[channel][i] as i32 - identity[channel][i] as i32).abs();
+                assert!(delta <= 400, "channel {channel} index {i} delta {delta}");
+            }
+        }
     }
 }

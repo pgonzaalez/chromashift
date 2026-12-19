@@ -287,6 +287,8 @@ mod tests {
     fn compares_semver_for_update_availability() {
         assert!(is_newer_version("v0.3.1", "0.3.0"));
         assert!(is_newer_version("v0.4.0", "v0.3.9"));
+        assert!(!is_newer_version("v0.4.0", "0.4.0"));
+        assert!(is_newer_version("v0.4.1", "0.4.0"));
         assert!(!is_newer_version("v0.3.0", "0.3.0"));
         assert!(!is_newer_version("v0.2.9", "0.3.0"));
     }

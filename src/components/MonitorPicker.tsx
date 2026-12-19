@@ -1,15 +1,27 @@
 import { displayResolution, displayTitle } from "../draft";
 import { useI18n } from "../i18n/context";
-import type { DisplayInfo } from "../types";
+import { isNeutralAdjustments, localizedProfileName } from "../profiles";
+import type { ColorProfile, DisplayInfo, MonitorAssignment } from "../types";
 
 type Props = {
   displays: DisplayInfo[];
   selectedId: string;
   appliedId: string;
+  pending: boolean;
+  assignments: MonitorAssignment[];
+  profiles: ColorProfile[];
   onSelect: (id: string) => void;
 };
 
-export default function MonitorPicker({ displays, selectedId, appliedId, onSelect }: Props) {
+export default function MonitorPicker({
+  displays,
+  selectedId,
+  appliedId,
+  pending,
+  assignments,
+  profiles,
+  onSelect,
+}: Props) {
   const { t, language } = useI18n();
   if (displays.length === 0) {
     return <p className="text-[13px] text-[var(--secondary)]">{t("display.none")}</p>;
@@ -27,6 +39,15 @@ export default function MonitorPicker({ displays, selectedId, appliedId, onSelec
       {displays.map((display, index) => {
         const selected = display.id === selectedId;
         const applied = display.id === appliedId;
+        const assignment = assignments.find((item) => item.displayId === display.id);
+        const profile = profiles.find((item) => item.id === assignment?.profileId);
+        const neutral = !assignment || isNeutralAdjustments(assignment.adjustments);
+        const status =
+          selected && pending
+            ? t("display.statusDraft")
+            : neutral
+              ? t("display.statusNeutral")
+              : t("display.statusActive");
         const width = Math.max(display.width, 1);
         const height = Math.max(display.height, 1);
         const left = ((display.x - minX) / spanX) * 100;
@@ -49,8 +70,13 @@ export default function MonitorPicker({ displays, selectedId, appliedId, onSelec
             onClick={() => onSelect(display.id)}
           >
             <span className="monitor-screen">
+              <span className={`monitor-pill ${selected && pending ? "is-draft" : neutral ? "is-neutral" : "is-active"}`}>
+                {status}
+              </span>
               <span className="monitor-name">{displayTitle(display, index + 1, language)}</span>
-              <span className="monitor-meta">{displayResolution(display)}</span>
+              <span className="monitor-meta">
+                {profile ? localizedProfileName(profile, t) : t("app.manual")} · {displayResolution(display)}
+              </span>
               {(display.primary || display.isPrimary) && (
                 <span className="monitor-badge">{t("backend.primary")}</span>
               )}

@@ -1,3 +1,4 @@
+mod backup;
 mod color_temp;
 mod commands;
 mod config;
@@ -8,6 +9,8 @@ mod lut;
 mod matching;
 mod models;
 mod platform;
+mod safety;
+mod schedule;
 mod tray;
 mod updater;
 
@@ -68,6 +71,22 @@ pub fn run() {
                 })
                 .ok();
 
+            std::thread::Builder::new()
+                .name("chromashift-schedule".into())
+                .spawn({
+                    let handle = handle.clone();
+                    move || loop {
+                        std::thread::sleep(std::time::Duration::from_secs(20));
+                        if let Some(engine) = handle.try_state::<Engine>() {
+                            if let Ok(Some(_)) = engine.tick_schedule() {
+                                engine.emit_state(&handle);
+                                tray::refresh_tray(&handle);
+                            }
+                        }
+                    }
+                })
+                .ok();
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -85,6 +104,12 @@ pub fn run() {
             commands::updater_configured,
             commands::app_version,
             commands::confirm_color,
+            commands::revert_display,
+            commands::reset_all_displays,
+            commands::set_bypass,
+            commands::is_extreme_color,
+            commands::export_config,
+            commands::import_config,
             commands::check_github_update,
             commands::open_external_url
         ])

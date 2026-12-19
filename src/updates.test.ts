@@ -18,6 +18,8 @@ describe("semver", () => {
   it("detects newer GitHub release tags", () => {
     assert.equal(isNewerVersion("v0.3.1", "0.3.0"), true);
     assert.equal(isNewerVersion("v0.4.0", "v0.3.9"), true);
+    assert.equal(isNewerVersion("v0.4.0", "0.4.0"), false);
+    assert.equal(isNewerVersion("v0.4.1", "0.4.0"), true);
     assert.equal(isNewerVersion("v0.3.0", "0.3.0"), false);
     assert.equal(isNewerVersion("v0.2.9", "0.3.0"), false);
   });
