@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish
+        required: false
+        default: v0.1.0
+        type: string
 
 permissions:
   contents: write
@@ -25,17 +32,55 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build, sign, and publish
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+            if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v0.1.0" }
+          } else {
+            $tag = "${{ github.ref_name }}"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Detect updater signing key
+        id: signing
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Build, sign, and publish updater artifacts
+        if: steps.signing.outputs.enabled == 'true'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: ChromaShift ${{ github.ref_name }}
-          releaseBody: Signed Windows installers and updater artifacts for ChromaShift ${{ github.ref_name }}.
+          tagName: ${{ steps.meta.outputs.tag }}
+          releaseName: ChromaShift ${{ steps.meta.outputs.tag }}
+          releaseBody: Signed Windows installers and updater artifacts for ChromaShift ${{ steps.meta.outputs.tag }}.
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
           args: --config "{\"bundle\":{\"createUpdaterArtifacts\":true}}"
+
+      - name: Build and publish unsigned Windows installers
+        if: steps.signing.outputs.enabled != 'true'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ steps.meta.outputs.tag }}
+          releaseName: ChromaShift ${{ steps.meta.outputs.tag }}
+          releaseBody: Windows NSIS and MSI installers for ChromaShift ${{ steps.meta.outputs.tag }}.
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: false
