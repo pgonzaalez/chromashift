@@ -1,0 +1,299 @@
+use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_PROFILE_ID: &str = "default";
+pub const DEFAULT_TEMPERATURE_K: u32 = 6500;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorAdjustments {
+    pub brightness: f32,
+    pub contrast: f32,
+    pub gamma: f32,
+    pub gamma_r: f32,
+    pub gamma_g: f32,
+    pub gamma_b: f32,
+    pub per_channel_gamma: bool,
+    pub temperature: u32,
+    pub vibrance: f32,
+}
+
+impl Default for ColorAdjustments {
+    fn default() -> Self {
+        Self {
+            brightness: 1.0,
+            contrast: 1.0,
+            gamma: 1.0,
+            gamma_r: 1.0,
+            gamma_g: 1.0,
+            gamma_b: 1.0,
+            per_channel_gamma: false,
+            temperature: DEFAULT_TEMPERATURE_K,
+            vibrance: 0.0,
+        }
+    }
+}
+
+impl ColorAdjustments {
+    pub fn clamped(mut self) -> Self {
+        self.brightness = self.brightness.clamp(0.4, 1.6);
+        self.contrast = self.contrast.clamp(0.4, 1.8);
+        self.gamma = self.gamma.clamp(0.4, 2.8);
+        self.gamma_r = self.gamma_r.clamp(0.4, 2.8);
+        self.gamma_g = self.gamma_g.clamp(0.4, 2.8);
+        self.gamma_b = self.gamma_b.clamp(0.4, 2.8);
+        self.temperature = self.temperature.clamp(1000, 10000);
+        self.vibrance = self.vibrance.clamp(0.0, 100.0);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorProfile {
+    pub id: String,
+    pub name: String,
+    #[serde(flatten)]
+    pub adjustments: ColorAdjustments,
+}
+
+impl ColorProfile {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        adjustments: ColorAdjustments,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            adjustments: adjustments.clamped(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRule {
+    pub id: String,
+    pub executable: String,
+    pub profile_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", tag = "type")]
+pub enum HotkeyAction {
+    ActivateProfile { profile_id: String },
+    ResetDefault,
+    ToggleAutoSwitch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyBinding {
+    pub id: String,
+    pub accelerator: String,
+    pub action: HotkeyAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub auto_switch: bool,
+    pub start_with_windows: bool,
+    pub restore_on_exit: bool,
+    pub default_profile_id: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            auto_switch: true,
+            start_with_windows: false,
+            restore_on_exit: true,
+            default_profile_id: DEFAULT_PROFILE_ID.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    pub profiles: Vec<ColorProfile>,
+    pub app_rules: Vec<AppRule>,
+    pub hotkeys: Vec<HotkeyBinding>,
+    pub settings: Settings,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            profiles: vec![
+                ColorProfile::new("default", "Default", ColorAdjustments::default()),
+                ColorProfile::new(
+                    "gaming",
+                    "Gaming / FPS",
+                    ColorAdjustments {
+                        contrast: 1.12,
+                        gamma: 1.05,
+                        vibrance: 70.0,
+                        ..ColorAdjustments::default()
+                    },
+                ),
+                ColorProfile::new(
+                    "night",
+                    "Night / Reading",
+                    ColorAdjustments {
+                        brightness: 0.86,
+                        temperature: 4200,
+                        vibrance: 8.0,
+                        ..ColorAdjustments::default()
+                    },
+                ),
+                ColorProfile::new(
+                    "cinema",
+                    "Cinema",
+                    ColorAdjustments {
+                        contrast: 1.08,
+                        temperature: 5600,
+                        vibrance: 42.0,
+                        ..ColorAdjustments::default()
+                    },
+                ),
+            ],
+            app_rules: Vec::new(),
+            hotkeys: vec![
+                HotkeyBinding {
+                    id: "hk-reset".into(),
+                    accelerator: "Ctrl+Alt+0".into(),
+                    action: HotkeyAction::ResetDefault,
+                },
+                HotkeyBinding {
+                    id: "hk-gaming".into(),
+                    accelerator: "Ctrl+Alt+1".into(),
+                    action: HotkeyAction::ActivateProfile {
+                        profile_id: "gaming".into(),
+                    },
+                },
+                HotkeyBinding {
+                    id: "hk-night".into(),
+                    accelerator: "Ctrl+Alt+2".into(),
+                    action: HotkeyAction::ActivateProfile {
+                        profile_id: "night".into(),
+                    },
+                },
+                HotkeyBinding {
+                    id: "hk-cinema".into(),
+                    accelerator: "Ctrl+Alt+3".into(),
+                    action: HotkeyAction::ActivateProfile {
+                        profile_id: "cinema".into(),
+                    },
+                },
+                HotkeyBinding {
+                    id: "hk-toggle-auto".into(),
+                    accelerator: "Ctrl+Alt+P".into(),
+                    action: HotkeyAction::ToggleAutoSwitch,
+                },
+            ],
+            settings: Settings::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn profile_by_id(&self, id: &str) -> Option<&ColorProfile> {
+        self.profiles.iter().find(|p| p.id == id)
+    }
+
+    pub fn default_profile(&self) -> ColorProfile {
+        self.profile_by_id(&self.settings.default_profile_id)
+            .cloned()
+            .or_else(|| self.profile_by_id(DEFAULT_PROFILE_ID).cloned())
+            .unwrap_or_else(|| {
+                ColorProfile::new(DEFAULT_PROFILE_ID, "Default", ColorAdjustments::default())
+            })
+    }
+
+    pub fn sanitize(mut self) -> Self {
+        if self.profiles.is_empty() {
+            self.profiles = AppConfig::default().profiles;
+        }
+        for profile in &mut self.profiles {
+            profile.adjustments = profile.adjustments.clone().clamped();
+            if profile.name.trim().is_empty() {
+                profile.name = "Untitled".into();
+            }
+        }
+        if self
+            .profile_by_id(&self.settings.default_profile_id)
+            .is_none()
+        {
+            self.settings.default_profile_id = self
+                .profiles
+                .first()
+                .map(|p| p.id.clone())
+                .unwrap_or_else(|| DEFAULT_PROFILE_ID.to_string());
+        }
+        let profile_ids: Vec<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
+        self.app_rules.retain(|rule| {
+            !rule.executable.trim().is_empty()
+                && profile_ids.iter().any(|id| id == &rule.profile_id)
+        });
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayInfo {
+    pub id: String,
+    pub name: String,
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuBackendStatus {
+    pub vendor: String,
+    pub available: bool,
+    pub library: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendStatus {
+    pub platform: String,
+    pub gamma_available: bool,
+    pub gamma_detail: String,
+    pub displays: Vec<DisplayInfo>,
+    pub gpu_backends: Vec<GpuBackendStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub name: String,
+    pub path: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForegroundApp {
+    pub pid: u32,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeState {
+    pub config: AppConfig,
+    pub active_profile_id: String,
+    pub auto_switch: bool,
+    pub foreground: Option<ForegroundApp>,
+    pub backend: BackendStatus,
+    pub last_error: Option<String>,
+}
+
+pub type GammaRamp = [[u16; 256]; 3];

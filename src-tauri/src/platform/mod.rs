@@ -1,0 +1,55 @@
+use crate::models::{
+    BackendStatus, DisplayInfo, ForegroundApp, GammaRamp, GpuBackendStatus, ProcessInfo,
+};
+use std::sync::mpsc::Sender;
+
+#[cfg(not(windows))]
+mod stub;
+#[cfg(windows)]
+mod windows_impl;
+
+#[cfg(not(windows))]
+pub use stub::{create_gamma_controller, create_process_monitor, create_vibrance_controller};
+#[cfg(windows)]
+pub use windows_impl::{
+    create_gamma_controller, create_process_monitor, create_vibrance_controller,
+};
+
+pub trait GammaController: Send {
+    fn capture_original(&mut self) -> Result<(), String>;
+    fn apply_ramp(&mut self, ramp: &GammaRamp) -> Result<(), String>;
+    fn restore(&mut self) -> Result<(), String>;
+    fn displays(&self) -> Vec<DisplayInfo>;
+    fn available(&self) -> bool;
+    fn detail(&self) -> String;
+}
+
+pub trait VibranceController: Send {
+    fn capture_original(&mut self) -> Result<(), String>;
+    fn apply_vibrance(&mut self, percent: f32) -> Result<(), String>;
+    fn restore(&mut self) -> Result<(), String>;
+    fn statuses(&self) -> Vec<GpuBackendStatus>;
+}
+
+pub trait ProcessMonitor: Send {
+    fn list_processes(&self) -> Vec<ProcessInfo>;
+    fn current_foreground(&self) -> Option<ForegroundApp>;
+    fn start_watching(&mut self, tx: Sender<ForegroundApp>) -> Result<(), String>;
+}
+
+pub fn backend_status(
+    gamma: &dyn GammaController,
+    vibrance: &dyn VibranceController,
+) -> BackendStatus {
+    BackendStatus {
+        platform: if cfg!(windows) {
+            "windows".into()
+        } else {
+            std::env::consts::OS.into()
+        },
+        gamma_available: gamma.available(),
+        gamma_detail: gamma.detail(),
+        displays: gamma.displays(),
+        gpu_backends: vibrance.statuses(),
+    }
+}
