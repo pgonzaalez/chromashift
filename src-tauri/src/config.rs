@@ -55,6 +55,49 @@ mod tests {
         assert_eq!(loaded.settings.language, crate::models::AppLanguage::Es);
         assert_eq!(loaded.settings.theme, crate::models::AppTheme::Dark);
         assert!(loaded.settings.target_display_id.is_empty());
+        assert!(!loaded.settings.bypass);
+        assert!(!loaded.schedule.enabled);
+        assert_eq!(loaded.schedule.night_start, "21:00");
+        assert_eq!(loaded.schedule.night_end, "07:00");
+    }
+
+    #[test]
+    fn legacy_adjustments_default_rgb_gain_to_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy-gain.json");
+        std::fs::write(
+            &path,
+            r#"{
+              "profiles": [{
+                "id": "default",
+                "name": "Default",
+                "brightness": 1,
+                "contrast": 1,
+                "gamma": 1,
+                "gammaR": 1,
+                "gammaG": 1,
+                "gammaB": 1,
+                "perChannelGamma": false,
+                "temperature": 6500,
+                "vibrance": 0
+              }],
+              "appRules": [],
+              "hotkeys": [],
+              "settings": {
+                "autoSwitch": true,
+                "startWithWindows": false,
+                "restoreOnExit": true,
+                "defaultProfileId": "default"
+              }
+            }"#,
+        )
+        .unwrap();
+        let loaded = load_from_path(&path).unwrap();
+        let profile = loaded.profile_by_id("default").unwrap();
+        assert!((profile.adjustments.gain_r - 1.0).abs() < f32::EPSILON);
+        assert!((profile.adjustments.gain_g - 1.0).abs() < f32::EPSILON);
+        assert!((profile.adjustments.gain_b - 1.0).abs() < f32::EPSILON);
+        assert!(profile.builtin);
     }
 
     #[test]

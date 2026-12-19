@@ -15,6 +15,16 @@ pub struct ColorAdjustments {
     pub per_channel_gamma: bool,
     pub temperature: u32,
     pub vibrance: f32,
+    #[serde(default = "default_gain")]
+    pub gain_r: f32,
+    #[serde(default = "default_gain")]
+    pub gain_g: f32,
+    #[serde(default = "default_gain")]
+    pub gain_b: f32,
+}
+
+fn default_gain() -> f32 {
+    1.0
 }
 
 impl Default for ColorAdjustments {
@@ -29,6 +39,9 @@ impl Default for ColorAdjustments {
             per_channel_gamma: false,
             temperature: DEFAULT_TEMPERATURE_K,
             vibrance: 0.0,
+            gain_r: 1.0,
+            gain_g: 1.0,
+            gain_b: 1.0,
         }
     }
 }
@@ -43,6 +56,9 @@ impl ColorAdjustments {
         self.gamma_b = self.gamma_b.clamp(0.4, 2.8);
         self.temperature = self.temperature.clamp(1000, 10000);
         self.vibrance = self.vibrance.clamp(0.0, 100.0);
+        self.gain_r = self.gain_r.clamp(0.50, 1.20);
+        self.gain_g = self.gain_g.clamp(0.50, 1.20);
+        self.gain_b = self.gain_b.clamp(0.50, 1.20);
         self
     }
 }
@@ -52,8 +68,28 @@ impl ColorAdjustments {
 pub struct ColorProfile {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub builtin: bool,
+    #[serde(default = "default_profile_accent")]
+    pub accent: String,
+    #[serde(default = "default_profile_icon")]
+    pub icon: String,
     #[serde(flatten)]
     pub adjustments: ColorAdjustments,
+}
+
+fn default_profile_accent() -> String {
+    "#0a84ff".into()
+}
+
+fn default_profile_icon() -> String {
+    "spark".into()
+}
+
+pub const BUILTIN_PROFILE_IDS: [&str; 4] = ["default", "gaming", "night", "cinema"];
+
+pub fn is_builtin_profile_id(id: &str) -> bool {
+    BUILTIN_PROFILE_IDS.contains(&id)
 }
 
 impl ColorProfile {
@@ -62,11 +98,35 @@ impl ColorProfile {
         name: impl Into<String>,
         adjustments: ColorAdjustments,
     ) -> Self {
+        let id = id.into();
         Self {
-            id: id.into(),
+            builtin: is_builtin_profile_id(&id),
+            accent: builtin_accent(&id),
+            icon: builtin_icon(&id),
+            id,
             name: name.into(),
             adjustments: adjustments.clamped(),
         }
+    }
+}
+
+fn builtin_accent(id: &str) -> String {
+    match id {
+        "gaming" => "#32d74b".into(),
+        "night" => "#ff9f0a".into(),
+        "cinema" => "#bf5af2".into(),
+        "default" => "#8e8e93".into(),
+        _ => default_profile_accent(),
+    }
+}
+
+fn builtin_icon(id: &str) -> String {
+    match id {
+        "gaming" => "game".into(),
+        "night" => "moon".into(),
+        "cinema" => "film".into(),
+        "default" => "circle".into(),
+        _ => default_profile_icon(),
     }
 }
 
@@ -180,6 +240,9 @@ pub struct Settings {
     /// Empty means "use the primary display".
     #[serde(default)]
     pub target_display_id: String,
+    /// When true, original gamma ramps are restored and saved monitor profiles stay intact.
+    #[serde(default)]
+    pub bypass: bool,
 }
 
 fn default_minimize_to_tray() -> bool {
@@ -197,6 +260,7 @@ impl Default for Settings {
             language: AppLanguage::Es,
             theme: AppTheme::Dark,
             target_display_id: String::new(),
+            bypass: false,
         }
     }
 }
@@ -208,6 +272,69 @@ pub struct AppConfig {
     pub app_rules: Vec<AppRule>,
     pub hotkeys: Vec<HotkeyBinding>,
     pub settings: Settings,
+    #[serde(default)]
+    pub monitor_assignments: Vec<MonitorAssignment>,
+    #[serde(default)]
+    pub schedule: ScheduleSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorAssignment {
+    pub display_id: String,
+    #[serde(default)]
+    pub profile_id: String,
+    #[serde(default)]
+    pub adjustments: ColorAdjustments,
+    #[serde(default)]
+    pub source: ActiveColorSource,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_day_profile")]
+    pub day_profile_id: String,
+    #[serde(default = "default_night_profile")]
+    pub night_profile_id: String,
+    #[serde(default = "default_night_start")]
+    pub night_start: String,
+    #[serde(default = "default_night_end")]
+    pub night_end: String,
+    /// Empty means every connected display.
+    #[serde(default)]
+    pub display_ids: Vec<String>,
+}
+
+fn default_day_profile() -> String {
+    DEFAULT_PROFILE_ID.to_string()
+}
+
+fn default_night_profile() -> String {
+    "night".into()
+}
+
+fn default_night_start() -> String {
+    "21:00".into()
+}
+
+fn default_night_end() -> String {
+    "07:00".into()
+}
+
+impl Default for ScheduleSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            day_profile_id: default_day_profile(),
+            night_profile_id: default_night_profile(),
+            night_start: default_night_start(),
+            night_end: default_night_end(),
+            display_ids: Vec::new(),
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -281,6 +408,8 @@ impl Default for AppConfig {
                 },
             ],
             settings: Settings::default(),
+            monitor_assignments: Vec::new(),
+            schedule: ScheduleSettings::default(),
         }
     }
 }
@@ -307,6 +436,24 @@ impl AppConfig {
             profile.adjustments = profile.adjustments.clone().clamped();
             if profile.name.trim().is_empty() {
                 profile.name = "Untitled".into();
+            }
+            profile.builtin = is_builtin_profile_id(&profile.id);
+            if profile.accent.trim().is_empty() {
+                profile.accent = builtin_accent(&profile.id);
+            }
+            if profile.icon.trim().is_empty() {
+                profile.icon = builtin_icon(&profile.id);
+            }
+        }
+        for builtin_id in BUILTIN_PROFILE_IDS {
+            if self.profile_by_id(builtin_id).is_none() {
+                if let Some(profile) = AppConfig::default()
+                    .profiles
+                    .into_iter()
+                    .find(|item| item.id == builtin_id)
+                {
+                    self.profiles.push(profile);
+                }
             }
         }
         if self
@@ -335,8 +482,58 @@ impl AppConfig {
             }
         });
         self.settings.target_display_id = self.settings.target_display_id.trim().to_string();
+        for assignment in &mut self.monitor_assignments {
+            assignment.display_id = assignment.display_id.trim().to_string();
+            assignment.adjustments = assignment.adjustments.clone().clamped();
+        }
+        self.monitor_assignments
+            .retain(|assignment| !assignment.display_id.is_empty());
+        self.schedule = sanitize_schedule(self.schedule, &profile_ids);
         self
     }
+
+    pub fn assignment_for(&self, display_id: &str) -> Option<&MonitorAssignment> {
+        self.monitor_assignments
+            .iter()
+            .find(|assignment| assignment.display_id == display_id)
+    }
+
+    pub fn upsert_assignment(&mut self, assignment: MonitorAssignment) {
+        if let Some(existing) = self
+            .monitor_assignments
+            .iter_mut()
+            .find(|item| item.display_id == assignment.display_id)
+        {
+            *existing = assignment;
+        } else {
+            self.monitor_assignments.push(assignment);
+        }
+    }
+}
+
+fn sanitize_schedule(mut schedule: ScheduleSettings, profile_ids: &[String]) -> ScheduleSettings {
+    if crate::schedule::parse_hhmm(&schedule.night_start).is_none() {
+        schedule.night_start = default_night_start();
+    }
+    if crate::schedule::parse_hhmm(&schedule.night_end).is_none() {
+        schedule.night_end = default_night_end();
+    }
+    if !profile_ids.iter().any(|id| id == &schedule.day_profile_id) {
+        schedule.day_profile_id = default_day_profile();
+    }
+    if !profile_ids
+        .iter()
+        .any(|id| id == &schedule.night_profile_id)
+    {
+        schedule.night_profile_id = default_night_profile();
+    }
+    schedule.display_ids = schedule
+        .display_ids
+        .into_iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    schedule
 }
 
 /// Pick a connected display for gamma writes. A saved id that is no longer
@@ -458,6 +655,12 @@ pub struct RuntimeState {
     pub applied_adjustments: ColorAdjustments,
     #[serde(default)]
     pub applied_display_id: String,
+    #[serde(default)]
+    pub bypass: bool,
+    #[serde(default)]
+    pub schedule_period: Option<String>,
+    #[serde(default)]
+    pub schedule_next_switch: Option<String>,
 }
 
 pub type GammaRamp = [[u16; 256]; 3];

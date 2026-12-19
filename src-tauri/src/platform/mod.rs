@@ -18,6 +18,7 @@ pub use windows_impl::{
 pub trait GammaController: Send {
     fn capture_original(&mut self) -> Result<(), String>;
     fn apply_ramp(&mut self, ramp: &GammaRamp) -> Result<(), String>;
+    fn apply_ramp_to(&mut self, display_id: &str, ramp: &GammaRamp) -> Result<(), String>;
     fn restore(&mut self) -> Result<(), String>;
     fn restore_display(&mut self, display_id: &str) -> Result<(), String>;
     fn set_target_display(&mut self, display_id: &str) -> Result<(), String>;

@@ -64,6 +64,46 @@ export default function ColorControls({ value, onChange }: Props) {
         track="linear-gradient(90deg, #ff9f0a 0%, #ffe7b0 38%, #f5f7ff 62%, #64d2ff 100%)"
         onChange={(temperature) => onChange({ temperature })}
       />
+      <div className="pt-1">
+        <div className="mb-3 text-[13px] font-semibold uppercase tracking-[0.04em] text-[var(--secondary)]">
+          {t("color.gain")}
+        </div>
+        <div className="space-y-4">
+          <IosSlider
+            label={t("color.gainR")}
+            min={0.5}
+            max={1.2}
+            step={0.01}
+            value={value.gainR ?? 1}
+            display={formatColorValue("percent", (value.gainR ?? 1) * 100)}
+            accent="#ff453a"
+            track="linear-gradient(90deg, #4a1210 0%, #ff453a 100%)"
+            onChange={(gainR) => onChange({ gainR })}
+          />
+          <IosSlider
+            label={t("color.gainG")}
+            min={0.5}
+            max={1.2}
+            step={0.01}
+            value={value.gainG ?? 1}
+            display={formatColorValue("percent", (value.gainG ?? 1) * 100)}
+            accent="#32d74b"
+            track="linear-gradient(90deg, #0f3d1c 0%, #32d74b 100%)"
+            onChange={(gainG) => onChange({ gainG })}
+          />
+          <IosSlider
+            label={t("color.gainB")}
+            min={0.5}
+            max={1.2}
+            step={0.01}
+            value={value.gainB ?? 1}
+            display={formatColorValue("percent", (value.gainB ?? 1) * 100)}
+            accent="#0a84ff"
+            track="linear-gradient(90deg, #0a2540 0%, #0a84ff 100%)"
+            onChange={(gainB) => onChange({ gainB })}
+          />
+        </div>
+      </div>
       <IosSlider
         label={t("color.vibrance")}
         min={0}

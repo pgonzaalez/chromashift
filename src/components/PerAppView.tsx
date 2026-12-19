@@ -438,6 +438,9 @@ function adjustmentsFor(rule: AppRule, state: RuntimeState): ColorAdjustments {
     perChannelGamma: profile.perChannelGamma,
     temperature: profile.temperature,
     vibrance: profile.vibrance,
+    gainR: profile.gainR,
+    gainG: profile.gainG,
+    gainB: profile.gainB,
   };
 }
 

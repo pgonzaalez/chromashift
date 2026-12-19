@@ -63,7 +63,10 @@ export default function PresetCards({ value, onSelect }: Props) {
           preset.adjustments.contrast === value.contrast &&
           preset.adjustments.gamma === value.gamma &&
           preset.adjustments.temperature === value.temperature &&
-          preset.adjustments.vibrance === value.vibrance;
+          preset.adjustments.vibrance === value.vibrance &&
+          preset.adjustments.gainR === value.gainR &&
+          preset.adjustments.gainG === value.gainG &&
+          preset.adjustments.gainB === value.gainB;
         return (
           <button
             key={preset.id}

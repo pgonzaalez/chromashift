@@ -3,6 +3,7 @@ import { eventToAccelerator } from "../accelerators";
 import { useI18n } from "../i18n/context";
 import { localizedProfileName } from "../profiles";
 import type { HotkeyAction, HotkeyBinding, RuntimeState } from "../types";
+import ShortcutsCard from "./ShortcutsCard";
 
 type Props = {
   state: RuntimeState;
@@ -56,6 +57,7 @@ export default function KeybindingsView({ state, onSave }: Props) {
 
   return (
     <div className="space-y-4">
+      <ShortcutsCard />
       <div className="flex justify-end">
         <button type="button" className="ios-pill" onClick={() => void addBinding()}>
           {t("hotkeys.add")}

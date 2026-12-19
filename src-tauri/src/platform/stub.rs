@@ -79,6 +79,18 @@ impl GammaController for StubGamma {
         Ok(())
     }
 
+    fn apply_ramp_to(&mut self, display_id: &str, ramp: &GammaRamp) -> Result<(), String> {
+        let Some(display) = self
+            .displays
+            .iter()
+            .find(|item| item.id == display_id || item.device_name == display_id)
+        else {
+            return Err(format!("Display {display_id} is not connected."));
+        };
+        self.current.insert(display.id.clone(), *ramp);
+        Ok(())
+    }
+
     fn restore(&mut self) -> Result<(), String> {
         let ramp = self.original.unwrap_or_else(identity_ramp);
         for display in &self.displays {
@@ -100,11 +112,7 @@ impl GammaController for StubGamma {
     }
 
     fn set_target_display(&mut self, display_id: &str) -> Result<(), String> {
-        let next = resolve_connected_target(&self.displays, display_id);
-        if !self.target_id.is_empty() && self.target_id != next {
-            let _ = self.restore_display(&self.target_id.clone());
-        }
-        self.target_id = next;
+        self.target_id = resolve_connected_target(&self.displays, display_id);
         Ok(())
     }
 
@@ -230,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_target_restores_the_previous_display() {
+    fn switching_target_keeps_the_previous_display_ramp() {
         let mut gamma = StubGamma::new();
         gamma.capture_original().unwrap();
         let ramp = build_gamma_ramp(&ColorAdjustments {
@@ -239,10 +247,23 @@ mod tests {
         });
         gamma.apply_ramp(&ramp).unwrap();
         gamma.set_target_display(r"\\.\DISPLAY2").unwrap();
+        assert_eq!(gamma.current.get(r"\\.\DISPLAY1").copied(), Some(ramp));
+        assert_eq!(gamma.target_display(), r"\\.\DISPLAY2");
+    }
+
+    #[test]
+    fn apply_ramp_to_writes_only_the_named_display() {
+        let mut gamma = StubGamma::new();
+        gamma.capture_original().unwrap();
+        let ramp = build_gamma_ramp(&ColorAdjustments {
+            gain_b: 0.7,
+            ..ColorAdjustments::default()
+        });
+        gamma.apply_ramp_to(r"\\.\DISPLAY2", &ramp).unwrap();
+        assert_eq!(gamma.current.get(r"\\.\DISPLAY2").copied(), Some(ramp));
         assert_eq!(
             gamma.current.get(r"\\.\DISPLAY1").copied(),
             Some(identity_ramp())
         );
-        assert_eq!(gamma.target_display(), r"\\.\DISPLAY2");
     }
 }

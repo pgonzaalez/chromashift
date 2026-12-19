@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   appVersion,
   confirmColor,
@@ -7,9 +7,12 @@ import {
   listProcesses,
   onState,
   quitApp,
+  resetAllDisplays,
   resetDefault,
+  revertDisplay,
   saveConfig,
   setAutoSwitch,
+  setBypass,
   setPreviewForeground,
 } from "./api";
 import ColorStudio from "./components/ColorStudio";
@@ -17,9 +20,13 @@ import KeybindingsView from "./components/KeybindingsView";
 import PendingBar from "./components/PendingBar";
 import PerAppView from "./components/PerAppView";
 import ProfilesView from "./components/ProfilesView";
+import SafetyModal from "./components/SafetyModal";
+import ScheduleView from "./components/ScheduleView";
 import SettingsView from "./components/SettingsView";
+import ToastHost, { type Toast } from "./components/ToastHost";
 import { Segmented } from "./components/IosControls";
 import { ambientAura } from "./colorPreview";
+import { adjustmentsFromProfile } from "./customProfiles";
 import {
   cloneAdjustments,
   hasPendingChanges,
@@ -27,10 +34,24 @@ import {
 } from "./draft";
 import { I18nProvider, useI18n } from "./i18n/context";
 import { localizedProfileName } from "./profiles";
+import { isExtremeAdjustments, SAFETY_COUNTDOWN_SECONDS } from "./safety";
 import type { AppConfig, AppLanguage, ColorAdjustments, ProcessInfo, RuntimeState } from "./types";
+import { DEFAULT_ADJUSTMENTS } from "./types";
 import { checkForAppUpdate, type UpdateStatus } from "./updates";
 
-type View = "color" | "perApp" | "profiles" | "keys" | "settings";
+type View = "color" | "perApp" | "profiles" | "schedule" | "keys" | "settings";
+
+type HistoryEntry = {
+  adjustments: ColorAdjustments;
+  displayId: string;
+};
+
+type SafetySession = {
+  displayId: string;
+  previousAdjustments: ColorAdjustments;
+  previousProfileId: string;
+  secondsLeft: number;
+};
 
 export default function App() {
   const [state, setState] = useState<RuntimeState | null>(null);
@@ -40,6 +61,10 @@ export default function App() {
       <AppShell state={state} setState={setState} />
     </I18nProvider>
   );
+}
+
+function assignmentFor(state: RuntimeState, displayId: string) {
+  return state.config.monitorAssignments.find((item) => item.displayId === displayId);
 }
 
 function AppShell({
@@ -52,12 +77,38 @@ function AppShell({
   const { t } = useI18n();
   const [view, setView] = useState<View>("color");
   const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState("0.3.0");
+  const [version, setVersion] = useState("0.4.0");
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ kind: "idle" });
   const [processes, setProcesses] = useState<ProcessInfo[]>([]);
   const [draftAdjustments, setDraftAdjustments] = useState<ColorAdjustments | null>(null);
   const [draftDisplayId, setDraftDisplayId] = useState<string>("");
+  const [past, setPast] = useState<HistoryEntry[]>([]);
+  const [future, setFuture] = useState<HistoryEntry[]>([]);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [safety, setSafety] = useState<SafetySession | null>(null);
   const lastApplied = useRef<{ adjustments: ColorAdjustments; displayId: string } | null>(null);
+  const toastId = useRef(1);
+  const draftRef = useRef({ adjustments: draftAdjustments, displayId: draftDisplayId });
+  draftRef.current = { adjustments: draftAdjustments, displayId: draftDisplayId };
+
+  const pushToast = useCallback((message: string, tone: "ok" | "error" = "ok") => {
+    const id = toastId.current;
+    toastId.current += 1;
+    setToasts((current) => [...current, { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((current) => current.filter((toast) => toast.id !== id));
+    }, 2800);
+  }, []);
+
+  const recordHistory = (adjustments: ColorAdjustments, displayId: string) => {
+    setPast((current) => [...current.slice(-49), { adjustments: cloneAdjustments(adjustments), displayId }]);
+    setFuture([]);
+  };
+
+  const setDraftWithHistory = (next: ColorAdjustments) => {
+    if (draftAdjustments) recordHistory(draftAdjustments, draftDisplayId);
+    setDraftAdjustments(cloneAdjustments(next));
+  };
 
   useEffect(() => {
     const theme = state?.config.settings.theme ?? "dark";
@@ -128,17 +179,22 @@ function AppShell({
     }
   }, [state, draftAdjustments, draftDisplayId]);
 
-  const appliedAdjustments = state?.appliedAdjustments;
-  const appliedDisplayId = state?.appliedDisplayId;
+  const appliedForDraftDisplay = useMemo(() => {
+    if (!state) return DEFAULT_ADJUSTMENTS;
+    const assignment = assignmentFor(state, draftDisplayId);
+    if (assignment) return assignment.adjustments;
+    if (draftDisplayId === state.appliedDisplayId) return state.appliedAdjustments;
+    return DEFAULT_ADJUSTMENTS;
+  }, [state, draftDisplayId]);
+
   const pending = Boolean(
     state &&
       draftAdjustments &&
-      appliedAdjustments &&
       hasPendingChanges(
         draftAdjustments,
-        appliedAdjustments,
+        appliedForDraftDisplay,
         draftDisplayId,
-        appliedDisplayId ?? "",
+        state.appliedDisplayId ?? "",
       ),
   );
 
@@ -150,11 +206,152 @@ function AppShell({
     document.documentElement.style.setProperty("--aura-c", aura.c);
   }, [draftAdjustments, state]);
 
+  const revertSafety = useCallback(async () => {
+    if (!safety) return;
+    try {
+      const next = await revertDisplay(
+        safety.displayId,
+        safety.previousAdjustments,
+        safety.previousProfileId,
+      );
+      setState(next);
+      setDraftAdjustments(cloneAdjustments(safety.previousAdjustments));
+      setDraftDisplayId(resolveDisplayId(next.backend.displays, safety.displayId));
+      setSafety(null);
+      pushToast(t("toast.reverted"));
+    } catch {
+      pushToast(t("toast.error"), "error");
+    }
+  }, [safety, pushToast, setState, t]);
+
+  useEffect(() => {
+    if (!safety) return;
+    if (safety.secondsLeft <= 0) {
+      void revertSafety();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSafety((current) =>
+        current ? { ...current, secondsLeft: current.secondsLeft - 1 } : current,
+      );
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [safety, revertSafety]);
+
+  const confirmDraft = useCallback(async () => {
+    if (!draftAdjustments || !state) return;
+    const previousAssignment = assignmentFor(state, draftDisplayId);
+    const previousAdjustments = cloneAdjustments(
+      previousAssignment?.adjustments ??
+        (draftDisplayId === state.appliedDisplayId ? state.appliedAdjustments : DEFAULT_ADJUSTMENTS),
+    );
+    const previousProfileId = previousAssignment?.profileId ?? "";
+    try {
+      const next = await confirmColor(draftAdjustments, draftDisplayId);
+      setState(next);
+      setDraftAdjustments(cloneAdjustments(next.appliedAdjustments));
+      setDraftDisplayId(resolveDisplayId(next.backend.displays, next.appliedDisplayId));
+      const display = next.backend.displays.find((item) => item.id === next.appliedDisplayId);
+      pushToast(t("toast.applied", { name: display?.name || t("display.unknown") }));
+      if (isExtremeAdjustments(draftAdjustments)) {
+        setSafety({
+          displayId: next.appliedDisplayId,
+          previousAdjustments,
+          previousProfileId,
+          secondsLeft: SAFETY_COUNTDOWN_SECONDS,
+        });
+      }
+    } catch {
+      pushToast(t("toast.error"), "error");
+    }
+  }, [draftAdjustments, draftDisplayId, pushToast, setState, state, t]);
+
+  const discardDraft = useCallback(() => {
+    if (!state) return;
+    const appliedId = resolveDisplayId(state.backend.displays, state.appliedDisplayId);
+    const assignment = assignmentFor(state, appliedId);
+    setDraftAdjustments(cloneAdjustments(assignment?.adjustments ?? state.appliedAdjustments));
+    setDraftDisplayId(appliedId);
+    pushToast(t("toast.discarded"));
+  }, [draftDisplayId, pushToast, state, t]);
+
+  const undo = useCallback(() => {
+    setPast((current) => {
+      const previous = current[current.length - 1];
+      if (!previous || !draftRef.current.adjustments) return current;
+      setFuture((items) => [
+        {
+          adjustments: cloneAdjustments(draftRef.current.adjustments as ColorAdjustments),
+          displayId: draftRef.current.displayId,
+        },
+        ...items,
+      ]);
+      setDraftAdjustments(cloneAdjustments(previous.adjustments));
+      setDraftDisplayId(previous.displayId);
+      return current.slice(0, -1);
+    });
+  }, []);
+
+  const redo = useCallback(() => {
+    setFuture((current) => {
+      const next = current[0];
+      if (!next || !draftRef.current.adjustments) return current;
+      setPast((items) => [
+        ...items,
+        {
+          adjustments: cloneAdjustments(draftRef.current.adjustments as ColorAdjustments),
+          displayId: draftRef.current.displayId,
+        },
+      ]);
+      setDraftAdjustments(cloneAdjustments(next.adjustments));
+      setDraftDisplayId(next.displayId);
+      return current.slice(1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+      if (safety) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+        return;
+      }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        (event.key.toLowerCase() === "y" || (event.key.toLowerCase() === "z" && event.shiftKey))
+      ) {
+        event.preventDefault();
+        redo();
+        return;
+      }
+      if (typing) return;
+      if (event.key === "Enter" && pending) {
+        event.preventDefault();
+        void confirmDraft();
+      }
+      if (event.key === "Escape" && pending) {
+        event.preventDefault();
+        discardDraft();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmDraft, discardDraft, pending, redo, safety, undo]);
+
   const activeLabel = useMemo(() => {
     if (!state) return "";
+    if (state.bypass) return t("tray.bypassOn");
     if (state.activeSource === "custom") {
       const rule = state.config.appRules.find((item) => item.id === state.activeRuleId);
       return rule?.label || rule?.executable || t("app.custom");
+    }
+    if (state.activeSource === "manual") {
+      const profile = state.config.profiles.find((item) => item.id === state.activeProfileId);
+      return profile ? localizedProfileName(profile, t) : t("app.manual");
     }
     const profile = state.config.profiles.find((item) => item.id === state.activeProfileId);
     if (!profile) return t("app.desktopColor");
@@ -170,18 +367,17 @@ function AppShell({
     setUpdateStatus(await checkForAppUpdate(version));
   };
 
-  const confirmDraft = async () => {
-    if (!draftAdjustments) return;
-    const next = await confirmColor(draftAdjustments, draftDisplayId);
-    setState(next);
-    setDraftAdjustments(cloneAdjustments(next.appliedAdjustments));
-    setDraftDisplayId(resolveDisplayId(next.backend.displays, next.appliedDisplayId));
-  };
-
-  const discardDraft = () => {
-    if (!state) return;
-    setDraftAdjustments(cloneAdjustments(state.appliedAdjustments));
-    setDraftDisplayId(resolveDisplayId(state.backend.displays, state.appliedDisplayId));
+  const selectDisplay = (id: string) => {
+    if (!state || !draftAdjustments) {
+      setDraftDisplayId(id);
+      return;
+    }
+    if (!pending) {
+      const assignment = assignmentFor(state, id);
+      recordHistory(draftAdjustments, draftDisplayId);
+      setDraftAdjustments(cloneAdjustments(assignment?.adjustments ?? DEFAULT_ADJUSTMENTS));
+    }
+    setDraftDisplayId(id);
   };
 
   if (!state || !draftAdjustments) {
@@ -195,11 +391,18 @@ function AppShell({
   const titles: Record<
     View,
     {
-      title: "color.title" | "perApp.title" | "profiles.title" | "hotkeys.title" | "settings.title";
+      title:
+        | "color.title"
+        | "perApp.title"
+        | "profiles.title"
+        | "schedule.title"
+        | "hotkeys.title"
+        | "settings.title";
       subtitle:
         | "color.subtitle"
         | "perApp.subtitle"
         | "profiles.subtitle"
+        | "schedule.subtitle"
         | "hotkeys.subtitle"
         | "settings.subtitle";
     }
@@ -207,17 +410,25 @@ function AppShell({
     color: { title: "color.title", subtitle: "color.subtitle" },
     perApp: { title: "perApp.title", subtitle: "perApp.subtitle" },
     profiles: { title: "profiles.title", subtitle: "profiles.subtitle" },
+    schedule: { title: "schedule.title", subtitle: "schedule.subtitle" },
     keys: { title: "hotkeys.title", subtitle: "hotkeys.subtitle" },
     settings: { title: "settings.title", subtitle: "settings.subtitle" },
   };
 
   const nav: {
     id: View;
-    label: "nav.color" | "nav.perApp" | "nav.profiles" | "nav.hotkeys" | "nav.settings";
+    label:
+      | "nav.color"
+      | "nav.perApp"
+      | "nav.profiles"
+      | "schedule.nav"
+      | "nav.hotkeys"
+      | "nav.settings";
   }[] = [
     { id: "color", label: "nav.color" },
     { id: "perApp", label: "nav.perApp" },
     { id: "profiles", label: "nav.profiles" },
+    { id: "schedule", label: "schedule.nav" },
     { id: "keys", label: "nav.hotkeys" },
     { id: "settings", label: "nav.settings" },
   ];
@@ -260,6 +471,14 @@ function AppShell({
             <div className="mt-1 text-[var(--secondary)]">
               {state.autoSwitch ? t("app.autoOn") : t("app.autoOff")}
             </div>
+            {state.schedulePeriod && (
+              <div className="mt-1 text-[var(--secondary)]">
+                {state.schedulePeriod === "night" ? t("schedule.periodNight") : t("schedule.periodDay")}
+                {state.scheduleNextSwitch
+                  ? ` · ${t("schedule.nextSwitch", { time: state.scheduleNextSwitch })}`
+                  : ""}
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -273,6 +492,31 @@ function AppShell({
             }
           >
             {t("app.desktopColor")}
+          </button>
+          <button
+            type="button"
+            className="ios-pill secondary w-full"
+            onClick={() =>
+              void resetAllDisplays().then((next) => {
+                setState(next);
+                setDraftAdjustments(cloneAdjustments(next.appliedAdjustments));
+                pushToast(t("toast.resetAll"));
+              })
+            }
+          >
+            {t("app.resetAll")}
+          </button>
+          <button
+            type="button"
+            className="ios-pill secondary w-full"
+            onClick={() =>
+              void setBypass(!state.bypass).then((next) => {
+                setState(next);
+                pushToast(next.bypass ? t("toast.bypassOn") : t("toast.bypassOff"));
+              })
+            }
+          >
+            {state.bypass ? t("app.resume") : t("app.bypass")}
           </button>
           <button type="button" className="ios-pill danger w-full" onClick={() => void quitApp()}>
             {t("app.quit")}
@@ -344,8 +588,20 @@ function AppShell({
               state={state}
               draftAdjustments={draftAdjustments}
               draftDisplayId={draftDisplayId}
-              onDraftAdjustments={setDraftAdjustments}
-              onDraftDisplay={setDraftDisplayId}
+              pending={pending}
+              canUndo={past.length > 0}
+              canRedo={future.length > 0}
+              onDraftAdjustments={setDraftWithHistory}
+              onDraftDisplay={selectDisplay}
+              onUndo={undo}
+              onRedo={redo}
+              onResetAll={() =>
+                void resetAllDisplays().then((next) => {
+                  setState(next);
+                  setDraftAdjustments(cloneAdjustments(next.appliedAdjustments));
+                  pushToast(t("toast.resetAll"));
+                })
+              }
             />
           )}
           {view === "perApp" && (
@@ -358,23 +614,21 @@ function AppShell({
           {view === "profiles" && (
             <ProfilesView
               state={state}
+              draftAdjustments={draftAdjustments}
               onSave={(profiles) => persist({ ...state.config, profiles })}
               onApply={async (profileId) => {
                 const profile = state.config.profiles.find((item) => item.id === profileId);
                 if (!profile) return;
-                setDraftAdjustments({
-                  brightness: profile.brightness,
-                  contrast: profile.contrast,
-                  gamma: profile.gamma,
-                  gammaR: profile.gammaR,
-                  gammaG: profile.gammaG,
-                  gammaB: profile.gammaB,
-                  perChannelGamma: profile.perChannelGamma,
-                  temperature: profile.temperature,
-                  vibrance: profile.vibrance,
-                });
+                setDraftWithHistory(adjustmentsFromProfile(profile));
                 setView("color");
               }}
+              onToast={pushToast}
+            />
+          )}
+          {view === "schedule" && (
+            <ScheduleView
+              state={state}
+              onSave={(schedule) => persist({ ...state.config, schedule })}
             />
           )}
           {view === "keys" && (
@@ -390,10 +644,15 @@ function AppShell({
               updateStatus={updateStatus}
               onSaveSettings={(settings) => persist({ ...state.config, settings })}
               onCheckUpdates={() => runUpdateCheck()}
+              onImported={(next) => {
+                setState(next);
+                setDraftAdjustments(cloneAdjustments(next.appliedAdjustments));
+              }}
+              onToast={pushToast}
             />
           )}
         </div>
-        {pending && (
+        {pending && !safety && (
           <PendingBar
             display={selectedDisplay}
             displayIndex={selectedIndex}
@@ -401,6 +660,17 @@ function AppShell({
             onDiscard={discardDraft}
           />
         )}
+        {safety && (
+          <SafetyModal
+            secondsLeft={safety.secondsLeft}
+            onKeep={() => {
+              setSafety(null);
+              pushToast(t("toast.kept"));
+            }}
+            onRevert={() => void revertSafety()}
+          />
+        )}
+        <ToastHost toasts={toasts} />
       </main>
     </div>
   );
@@ -442,6 +712,14 @@ function NavIcon({ id }: { id: View }) {
       <svg {...common}>
         <circle cx="12" cy="12" r="8" />
         <path d="M12 8v4l2.5 1.5" />
+      </svg>
+    );
+  }
+  if (id === "schedule") {
+    return (
+      <svg {...common}>
+        <rect x="4" y="5" width="16" height="15" rx="2" />
+        <path d="M8 3v4M16 3v4M4 10h16" />
       </svg>
     );
   }

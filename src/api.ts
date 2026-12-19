@@ -1,12 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { parseBackup, serializeBackup } from "./backup";
+import { curvePoints } from "./lut";
 import { resolveForeground } from "./matching";
+import { localMinutesNow, nextSwitchHhmm, periodAt } from "./schedule";
 import {
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_SCHEDULE,
   type AppConfig,
   type BackendStatus,
   type ColorAdjustments,
+  type ColorProfile,
   type ForegroundApp,
+  type MonitorAssignment,
   type ProcessInfo,
   type RuntimeState,
 } from "./types";
@@ -99,8 +105,12 @@ export async function getBackendStatus(): Promise<BackendStatus> {
 export async function curvePreview(
   adjustments: ColorAdjustments,
 ): Promise<[number, number, number][]> {
-  if (!isTauri()) return fallbackCurve(adjustments);
-  return invoke("curve_preview", { adjustments });
+  if (!isTauri()) return curvePoints(adjustments);
+  try {
+    return await invoke("curve_preview", { adjustments });
+  } catch {
+    return curvePoints(adjustments);
+  }
 }
 
 export async function quitApp(): Promise<void> {
@@ -114,7 +124,7 @@ export async function updaterConfigured(): Promise<boolean> {
 }
 
 export async function appVersion(): Promise<string> {
-  if (!isTauri()) return "0.3.0";
+  if (!isTauri()) return "0.4.0";
   return invoke("app_version");
 }
 
@@ -132,9 +142,66 @@ export async function confirmColor(
     preview.appliedAdjustments = { ...adjustments };
     preview.activeSource = "manual";
     preview.activeRuleId = null;
+    preview.activeProfileId = "";
+    upsertPreviewAssignment(resolved, "", adjustments, "manual");
     return cloneState();
   }
   return invoke("confirm_color", { adjustments, displayId });
+}
+
+export async function revertDisplay(
+  displayId: string,
+  adjustments: ColorAdjustments,
+  profileId: string,
+): Promise<RuntimeState> {
+  if (!isTauri()) {
+    preview.appliedDisplayId = displayId;
+    preview.appliedAdjustments = { ...adjustments };
+    preview.activeProfileId = profileId;
+    preview.activeSource = profileId ? "desktop" : "manual";
+    upsertPreviewAssignment(displayId, profileId, adjustments, preview.activeSource);
+    return cloneState();
+  }
+  return invoke("revert_display", { displayId, adjustments, profileId });
+}
+
+export async function resetAllDisplays(): Promise<RuntimeState> {
+  if (!isTauri()) {
+    preview.config.settings.bypass = false;
+    preview.bypass = false;
+    for (const display of preview.backend.displays) {
+      upsertPreviewAssignment(display.id, "default", { ...DEFAULT_ADJUSTMENTS }, "desktop");
+    }
+    preview.appliedAdjustments = { ...DEFAULT_ADJUSTMENTS };
+    preview.activeProfileId = "default";
+    preview.activeSource = "desktop";
+    return cloneState();
+  }
+  return invoke("reset_all_displays");
+}
+
+export async function setBypass(enabled: boolean): Promise<RuntimeState> {
+  if (!isTauri()) {
+    preview.config.settings.bypass = enabled;
+    preview.bypass = enabled;
+    return cloneState();
+  }
+  return invoke("set_bypass", { enabled });
+}
+
+export async function exportConfigJson(): Promise<string> {
+  if (!isTauri()) return serializeBackup(preview.config);
+  return invoke("export_config");
+}
+
+export async function importConfigJson(json: string): Promise<RuntimeState> {
+  if (!isTauri()) {
+    preview.config = parseBackup(json);
+    preview.autoSwitch = preview.config.settings.autoSwitch;
+    preview.bypass = preview.config.settings.bypass;
+    return cloneState();
+  }
+  return invoke("import_config", { json });
 }
 
 export async function setPreviewForeground(app: ForegroundApp): Promise<RuntimeState> {
@@ -155,7 +222,46 @@ export async function onState(handler: (state: RuntimeState) => void): Promise<U
 }
 
 function cloneState(): RuntimeState {
+  const now = localMinutesNow();
+  preview.schedulePeriod = periodAt(preview.config.schedule, now);
+  preview.scheduleNextSwitch = nextSwitchHhmm(preview.config.schedule, now);
+  preview.bypass = preview.config.settings.bypass;
   return structuredClone(preview);
+}
+
+function upsertPreviewAssignment(
+  displayId: string,
+  profileId: string,
+  adjustments: ColorAdjustments,
+  source: MonitorAssignment["source"],
+) {
+  const next: MonitorAssignment = {
+    displayId,
+    profileId,
+    adjustments: { ...adjustments },
+    source,
+  };
+  const index = preview.config.monitorAssignments.findIndex((item) => item.displayId === displayId);
+  if (index >= 0) preview.config.monitorAssignments[index] = next;
+  else preview.config.monitorAssignments.push(next);
+}
+
+function builtinProfile(
+  id: string,
+  name: string,
+  accent: string,
+  icon: string,
+  patch: Partial<ColorAdjustments> = {},
+): ColorProfile {
+  return {
+    id,
+    name,
+    builtin: true,
+    accent,
+    icon,
+    ...DEFAULT_ADJUSTMENTS,
+    ...patch,
+  };
 }
 
 function applyResolved(state: RuntimeState) {
@@ -180,31 +286,22 @@ function createPreviewState(): RuntimeState {
   const state: RuntimeState = {
     config: {
       profiles: [
-        { id: "default", name: "Default", ...DEFAULT_ADJUSTMENTS },
-        {
-          id: "gaming",
-          name: "Gaming / FPS",
-          ...DEFAULT_ADJUSTMENTS,
+        builtinProfile("default", "Default", "#8e8e93", "circle"),
+        builtinProfile("gaming", "Gaming / FPS", "#32d74b", "game", {
           contrast: 1.12,
           gamma: 1.05,
           vibrance: 70,
-        },
-        {
-          id: "night",
-          name: "Night / Reading",
-          ...DEFAULT_ADJUSTMENTS,
+        }),
+        builtinProfile("night", "Night / Reading", "#ff9f0a", "moon", {
           brightness: 0.86,
           temperature: 4200,
           vibrance: 8,
-        },
-        {
-          id: "cinema",
-          name: "Cinema",
-          ...DEFAULT_ADJUSTMENTS,
+        }),
+        builtinProfile("cinema", "Cinema", "#bf5af2", "film", {
           contrast: 1.08,
           temperature: 5600,
           vibrance: 42,
-        },
+        }),
       ],
       appRules: [],
       hotkeys: [
@@ -235,7 +332,28 @@ function createPreviewState(): RuntimeState {
         language: "es",
         theme: "dark",
         targetDisplayId: "\\\\.\\DISPLAY1",
+        bypass: false,
       },
+      monitorAssignments: [
+        {
+          displayId: "\\\\.\\DISPLAY1",
+          profileId: "default",
+          adjustments: { ...DEFAULT_ADJUSTMENTS },
+          source: "desktop",
+        },
+        {
+          displayId: "\\\\.\\DISPLAY2",
+          profileId: "night",
+          adjustments: {
+            ...DEFAULT_ADJUSTMENTS,
+            brightness: 0.86,
+            temperature: 4200,
+            vibrance: 8,
+          },
+          source: "desktop",
+        },
+      ],
+      schedule: { ...DEFAULT_SCHEDULE },
     },
     activeProfileId: "default",
     activeRuleId: null,
@@ -293,6 +411,9 @@ function createPreviewState(): RuntimeState {
     lastError: null,
     appliedAdjustments: { ...DEFAULT_ADJUSTMENTS },
     appliedDisplayId: "\\\\.\\DISPLAY1",
+    bypass: false,
+    schedulePeriod: null,
+    scheduleNextSwitch: null,
   };
   return state;
 }
@@ -326,17 +447,3 @@ function previewProcesses(): ProcessInfo[] {
   ];
 }
 
-function fallbackCurve(adjustments: ColorAdjustments): [number, number, number][] {
-  return Array.from({ length: 256 }, (_, index) => {
-    const x = index / 255;
-    const y = Math.min(1, Math.max(0, ((x - 0.5) * adjustments.contrast + 0.5) * adjustments.brightness));
-    const channels = adjustments.perChannelGamma
-      ? [adjustments.gammaR, adjustments.gammaG, adjustments.gammaB]
-      : [adjustments.gamma, adjustments.gamma, adjustments.gamma];
-    return channels.map((gamma) => Math.pow(y, 1 / Math.max(gamma, 0.05))) as [
-      number,
-      number,
-      number,
-    ];
-  });
-}

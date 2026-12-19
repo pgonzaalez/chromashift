@@ -41,7 +41,9 @@ pub fn refresh_tray(app: &AppHandle) {
             let state = engine.snapshot();
             let copy = tray_copy(state.config.settings.language);
             let label = active_tray_label(&state, &copy);
-            let auto = if state.auto_switch {
+            let auto = if state.bypass {
+                copy.bypassed
+            } else if state.auto_switch {
                 copy.auto_on
             } else {
                 copy.auto_paused
@@ -95,7 +97,18 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
+    let bypass = CheckMenuItem::with_id(
+        app,
+        "toggle-bypass",
+        copy.bypass,
+        true,
+        state.bypass,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
     let reset = MenuItem::with_id(app, "reset", copy.reset, true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let reset_all = MenuItem::with_id(app, "reset-all", copy.reset_all, true, None::<&str>)
         .map_err(|e| e.to_string())?;
     let open =
         MenuItem::with_id(app, "open", copy.open, true, None::<&str>).map_err(|e| e.to_string())?;
@@ -103,8 +116,13 @@ fn build_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
         MenuItem::with_id(app, "quit", copy.quit, true, None::<&str>).map_err(|e| e.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
 
-    Menu::with_items(app, &[&profiles, &auto, &reset, &separator, &open, &quit])
-        .map_err(|e| e.to_string())
+    Menu::with_items(
+        app,
+        &[
+            &profiles, &auto, &bypass, &reset, &reset_all, &separator, &open, &quit,
+        ],
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn handle_menu(app: &AppHandle, id: &str) {
@@ -118,8 +136,18 @@ fn handle_menu(app: &AppHandle, id: &str) {
             engine.emit_state(app);
             refresh_tray(app);
         }
+        "reset-all" => {
+            let _ = engine.reset_all_displays();
+            engine.emit_state(app);
+            refresh_tray(app);
+        }
         "toggle-auto" => {
             let _ = engine.toggle_auto_switch();
+            engine.emit_state(app);
+            refresh_tray(app);
+        }
+        "toggle-bypass" => {
+            let _ = engine.toggle_bypass();
             engine.emit_state(app);
             refresh_tray(app);
         }
@@ -140,11 +168,14 @@ fn handle_menu(app: &AppHandle, id: &str) {
 struct TrayCopy {
     switch_profile: &'static str,
     auto_switch: &'static str,
+    bypass: &'static str,
     reset: &'static str,
+    reset_all: &'static str,
     open: &'static str,
     quit: &'static str,
     auto_on: &'static str,
     auto_paused: &'static str,
+    bypassed: &'static str,
     custom: &'static str,
     desktop: &'static str,
 }
@@ -154,22 +185,28 @@ fn tray_copy(language: AppLanguage) -> TrayCopy {
         AppLanguage::En => TrayCopy {
             switch_profile: "Switch profile",
             auto_switch: "Automatic per-app switching",
+            bypass: "Pause / resume filter (Bypass)",
             reset: "Desktop color",
+            reset_all: "Reset all displays",
             open: "Open ChromaShift",
             quit: "Quit",
             auto_on: "auto on",
             auto_paused: "auto paused",
+            bypassed: "filter paused",
             custom: "Custom",
             desktop: "Desktop",
         },
         AppLanguage::Es => TrayCopy {
             switch_profile: "Cambiar perfil",
             auto_switch: "Cambio automático por app",
+            bypass: "Pausar / Reanudar filtro (Bypass)",
             reset: "Color de escritorio",
+            reset_all: "Restablecer pantallas a neutro",
             open: "Abrir ChromaShift",
             quit: "Salir",
             auto_on: "automático",
             auto_paused: "en pausa",
+            bypassed: "filtro en pausa",
             custom: "Personalizado",
             desktop: "Escritorio",
         },

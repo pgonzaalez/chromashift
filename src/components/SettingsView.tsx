@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { exportConfigJson, importConfigJson } from "../api";
+import { parseBackup } from "../backup";
 import { backendMessageKey, gammaDisplayCount } from "../backendText";
 import { displayResolution, displayTitle } from "../draft";
 import { useI18n } from "../i18n/context";
@@ -7,6 +9,7 @@ import { localizedProfileName } from "../profiles";
 import type { AppLanguage, AppTheme, RuntimeState } from "../types";
 import { openUpdateDownload, type UpdateStatus } from "../updates";
 import { IosSwitch, Segmented } from "./IosControls";
+import ShortcutsCard from "./ShortcutsCard";
 
 type Props = {
   state: RuntimeState;
@@ -14,6 +17,8 @@ type Props = {
   updateStatus: UpdateStatus;
   onSaveSettings: (settings: RuntimeState["config"]["settings"]) => Promise<void>;
   onCheckUpdates: () => Promise<void>;
+  onImported: (state: RuntimeState) => void;
+  onToast: (message: string, tone?: "ok" | "error") => void;
 };
 
 export default function SettingsView({
@@ -22,10 +27,41 @@ export default function SettingsView({
   updateStatus,
   onSaveSettings,
   onCheckUpdates,
+  onImported,
+  onToast,
 }: Props) {
   const { t, language } = useI18n();
   const settings = state.config.settings;
   const [checking, setChecking] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const exportBackupFile = async () => {
+    try {
+      const json = await exportConfigJson();
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "chromashift-backup.json";
+      link.click();
+      URL.revokeObjectURL(url);
+      onToast(t("backup.exported"));
+    } catch {
+      onToast(t("toast.error"), "error");
+    }
+  };
+
+  const importBackupFile = async (file: File) => {
+    try {
+      const raw = await file.text();
+      parseBackup(raw);
+      const next = await importConfigJson(raw);
+      onImported(next);
+      onToast(t("backup.imported"));
+    } catch {
+      onToast(t("backup.invalid"), "error");
+    }
+  };
 
   const save = (patch: Partial<typeof settings>) => {
     void onSaveSettings({ ...settings, ...patch });
@@ -111,6 +147,32 @@ export default function SettingsView({
           </select>
         </label>
       </section>
+
+      <section className="glass-card p-4">
+        <h3 className="text-[15px] font-semibold">{t("backup.title")}</h3>
+        <p className="mt-1 text-[12px] text-[var(--secondary)]">{t("backup.body")}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" className="ios-pill" onClick={() => void exportBackupFile()}>
+            {t("backup.export")}
+          </button>
+          <button type="button" className="ios-pill secondary" onClick={() => fileRef.current?.click()}>
+            {t("backup.import")}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importBackupFile(file);
+            }}
+          />
+        </div>
+      </section>
+
+      <ShortcutsCard />
 
       <section className="glass-card p-4">
         <div className="flex items-center justify-between gap-3">
