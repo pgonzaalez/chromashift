@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to publish
         required: false
-        default: v0.4.0
+        default: v0.5.0
         type: string
 
 permissions:
@@ -22,15 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Install frontend dependencies
-        run: npm ci
+        with:
+          toolchain: 1.100.1
 
       - name: Resolve release tag
         id: meta
@@ -38,49 +32,38 @@ jobs:
         run: |
           if ("${{ github.event_name }}" -eq "workflow_dispatch") {
             $tag = "${{ github.event.inputs.tag }}"
-            if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v0.4.0" }
+            if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v0.5.0" }
           } else {
             $tag = "${{ github.ref_name }}"
           }
+          $version = $tag.TrimStart("v")
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Detect updater signing key
-        id: signing
+      - name: Build Windows release binary
+        run: cargo build --release
+
+      - name: Build NSIS installer
         shell: pwsh
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
-            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          } else {
-            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $version = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=$version packaging\chromashift.nsi
+          $installer = "dist\ChromaShift_${version}_x64-setup.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Installer was not produced at $installer"
           }
 
-      - name: Build, sign, and publish updater artifacts
-        if: steps.signing.outputs.enabled == 'true'
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          tagName: ${{ steps.meta.outputs.tag }}
-          releaseName: ChromaShift ${{ steps.meta.outputs.tag }}
-          releaseBody: Signed Windows installers and updater artifacts for ChromaShift ${{ steps.meta.outputs.tag }}.
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
-          args: --config "{\"bundle\":{\"createUpdaterArtifacts\":true}}"
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ChromaShift ${{ steps.meta.outputs.tag }}
+          body: |
+            Native Windows installer for ChromaShift ${{ steps.meta.outputs.tag }}.
 
-      - name: Build and publish unsigned Windows installers
-        if: steps.signing.outputs.enabled != 'true'
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ steps.meta.outputs.tag }}
-          releaseName: ChromaShift ${{ steps.meta.outputs.tag }}
-          releaseBody: Windows NSIS and MSI installers for ChromaShift ${{ steps.meta.outputs.tag }}.
-          releaseDraft: false
+            Download `ChromaShift_${{ steps.meta.outputs.version }}_x64-setup.exe`.
+          files: dist/ChromaShift_${{ steps.meta.outputs.version }}_x64-setup.exe
+          draft: false
           prerelease: false
-          includeUpdaterJson: false
+          fail_on_unmatched_files: true
