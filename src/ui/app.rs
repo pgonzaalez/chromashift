@@ -29,8 +29,12 @@ use std::time::Duration;
 
 pub fn run() {
     if !claim_single_instance() {
+        chromashift::crashlog::log_fatal(
+            "another ChromaShift instance is already running; exiting",
+        );
         return;
     }
+    chromashift::crashlog::log_startup("single-instance lock acquired");
     application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {

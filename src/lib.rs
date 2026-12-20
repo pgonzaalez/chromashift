@@ -2,6 +2,7 @@ pub mod autostart;
 pub mod backup;
 pub mod color_temp;
 pub mod config;
+pub mod crashlog;
 pub mod displays;
 pub mod engine;
 pub mod hotkeys;
