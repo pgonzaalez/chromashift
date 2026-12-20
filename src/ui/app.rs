@@ -12,7 +12,7 @@ use chromashift::paths::APP_VERSION;
 use chromashift::profiles::{
     create_custom_profile, delete_custom_profile, duplicate_profile, is_builtin_profile,
 };
-use chromashift::session::{display_resolution, display_title, Session, View};
+use chromashift::session::{display_title, Session, View};
 use chromashift::tray::{TrayCommand, TrayService};
 use chromashift::updater::{fetch_latest_release, open_external_url, GithubUpdateCheck};
 use gpui_kit::component::{
@@ -588,45 +588,37 @@ impl Render for ChromaApp {
         let palette = Palette::from_theme(self.state.config.settings.theme);
         let pending = self.session.has_pending(&self.state);
         let viewport = window.viewport_size();
-        let compact = viewport.width < px(900.);
-        let stacked = viewport.width < px(860.);
-        let sidebar_width = if viewport.width < px(740.) {
-            px(168.)
-        } else if compact {
-            px(188.)
-        } else {
-            px(220.)
-        };
+        let stacked = viewport.width < px(820.);
 
         div()
             .id("chromashift-root")
             .size_full()
             .overflow_hidden()
             .flex()
+            .flex_col()
             .bg(palette.canvas)
             .text_color(palette.text)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.handle_key(event, window, cx);
             }))
-            .child(self.render_sidebar(lang, palette, sidebar_width, cx))
+            .child(self.render_toolbar(lang, palette, cx))
             .child(
                 div()
+                    .id("workspace")
                     .flex_1()
+                    .min_h_0()
                     .min_w_0()
-                    .h_full()
-                    .overflow_hidden()
+                    .overflow_y_scroll()
+                    .px_5()
+                    .pt_5()
+                    .pb_5()
                     .flex()
-                    .flex_col()
-                    .child(self.render_header(lang, palette, compact, cx))
+                    .justify_center()
                     .child(
                         div()
-                            .id("workspace")
-                            .flex_1()
-                            .min_h_0()
+                            .w_full()
+                            .max_w(px(860.))
                             .min_w_0()
-                            .overflow_y_scroll()
-                            .px_5()
-                            .py_4()
                             .child(match self.session.view {
                                 View::Color => self
                                     .render_color(lang, palette, stacked, cx)
@@ -645,14 +637,14 @@ impl Render for ChromaApp {
                                     self.render_settings(lang, palette, cx).into_any_element()
                                 }
                             }),
-                    )
-                    .when(pending && self.session.safety.is_none(), |el| {
-                        el.child(self.render_pending(lang, palette, cx))
-                    })
-                    .when(self.session.safety.is_some(), |el| {
-                        el.child(self.render_safety(lang, palette, cx))
-                    }),
+                    ),
             )
+            .when(pending && self.session.safety.is_none(), |el| {
+                el.child(self.render_pending(lang, palette, cx))
+            })
+            .when(self.session.safety.is_some(), |el| {
+                el.child(self.render_safety(lang, palette, cx))
+            })
     }
 }
 
@@ -686,189 +678,123 @@ impl ChromaApp {
         }
     }
 
-    fn render_sidebar(
+    fn render_toolbar(
         &self,
         lang: AppLanguage,
         palette: Palette,
-        width: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let nav = [
             (View::Color, "nav.color"),
-            (View::PerApp, "nav.perApp"),
             (View::Profiles, "nav.profiles"),
+            (View::PerApp, "nav.perApp"),
             (View::Schedule, "schedule.nav"),
             (View::Keys, "nav.hotkeys"),
             (View::Settings, "nav.settings"),
         ];
+        let dark = self.dark();
         div()
-            .w(width)
+            .w_full()
+            .min_w_0()
             .flex_shrink_0()
-            .h_full()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
+            .min_h(px(54.))
+            .px_4()
+            .py_2()
             .bg(palette.sidebar)
-            .border_r_1()
+            .border_b_1()
             .border_color(palette.border)
-            .px_3()
-            .py_4()
-            .child(
-                div()
-                    .px_2()
-                    .pb_4()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("ChromaShift"),
-                    )
-                    .child(div().text_xs().text_color(palette.muted).child(tf(
-                        lang,
-                        "app.version",
-                        &[("version", APP_VERSION.into())],
-                    ))),
-            )
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(3.))
+                            .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(0xFF453A)))
+                            .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(0x30D158)))
+                            .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(0x0A84FF))),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("ChromaShift"),
+                    ),
+            )
+            .child(div().flex_1().min_w_0())
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
                     .gap_1()
+                    .p(px(3.))
+                    .rounded_full()
+                    .bg(palette.card_alt)
                     .children(nav.into_iter().map(|(view, key)| {
                         let active = self.session.view == view;
                         div()
                             .id(SharedString::from(format!("nav-{key}")))
                             .px_3()
-                            .py_2()
+                            .py_1()
                             .rounded_full()
                             .cursor_pointer()
-                            .min_w_0()
                             .bg(if active {
-                                palette.accent_soft
+                                palette.card
                             } else {
                                 rgba(0x00000000)
                             })
-                            .text_color(if active { palette.accent } else { palette.text })
-                            .hover(|style| style.bg(palette.accent_soft))
-                            .child(div().truncate().child(t(lang, key).to_string()))
+                            .text_color(if active { palette.text } else { palette.muted })
+                            .text_sm()
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .hover(|style| style.bg(palette.card))
+                            .child(t(lang, key).to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.view = view;
                                 cx.notify();
                             }))
                     })),
             )
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0())
             .child(
                 div()
-                    .rounded_xl()
-                    .bg(palette.card)
-                    .border_1()
-                    .border_color(palette.border)
+                    .id("theme-toggle")
                     .px_3()
-                    .py_3()
-                    .mb_3()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette.muted)
-                            .child(t(lang, "app.active")),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(active_label(&self.state, lang)),
-                    ),
-            )
-            .child(
-                Button::new("reset-all")
-                    .label(t(lang, "app.resetAll"))
-                    .w_full()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let _ = this.engine.reset_all_displays();
-                        this.refresh_from_engine();
-                        window.push_notification(t(this.lang(), "toast.resetAll").to_string(), cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("bypass")
-                    .label(if self.state.bypass {
-                        t(lang, "app.resume")
+                    .py_1()
+                    .rounded_full()
+                    .bg(palette.card_alt)
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.text)
+                    .child(if dark {
+                        t(lang, "settings.light")
                     } else {
-                        t(lang, "app.bypass")
+                        t(lang, "settings.dark")
                     })
-                    .w_full()
-                    .mt_2()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let enabled = !this.state.bypass;
-                        let _ = this.engine.set_bypass(enabled);
-                        this.refresh_from_engine();
-                        window.push_notification(
-                            t(
-                                this.lang(),
-                                if enabled {
-                                    "toast.bypassOn"
-                                } else {
-                                    "toast.bypassOff"
-                                },
-                            )
-                            .to_string(),
-                            cx,
-                        );
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let mut config = this.state.config.clone();
+                        config.settings.theme = if this.dark() {
+                            AppTheme::Light
+                        } else {
+                            AppTheme::Dark
+                        };
+                        this.persist(config);
                         cx.notify();
                     })),
-            )
-    }
-
-    fn render_header(
-        &self,
-        lang: AppLanguage,
-        palette: Palette,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let (title, subtitle) = match self.session.view {
-            View::Color => ("color.title", "color.subtitle"),
-            View::PerApp => ("perApp.title", "perApp.subtitle"),
-            View::Profiles => ("profiles.title", "profiles.subtitle"),
-            View::Schedule => ("schedule.title", "schedule.subtitle"),
-            View::Keys => ("hotkeys.title", "hotkeys.subtitle"),
-            View::Settings => ("settings.title", "settings.subtitle"),
-        };
-        div()
-            .px_5()
-            .pt_5()
-            .pb_2()
-            .flex()
-            .flex_wrap()
-            .items_start()
-            .justify_between()
-            .gap_3()
-            .min_w_0()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text)
-                            .child(t(lang, title)),
-                    )
-                    .when(!compact, |el| {
-                        el.child(
-                            div()
-                                .text_sm()
-                                .text_color(palette.muted)
-                                .whitespace_normal()
-                                .child(t(lang, subtitle)),
-                        )
-                    }),
             )
             .child(self.segmented_language(lang, palette, cx))
     }
@@ -920,131 +846,248 @@ impl ChromaApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let draft = self.session.draft.clone();
-        let left = div()
-            .flex_1()
-            .min_w_0()
-            .w_full()
+        div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(section_block(
-                t(lang, "section.displays"),
-                palette,
-                grouped_card(palette, self.render_monitors(lang, palette, cx)),
-            ))
-            .child(section_block(t(lang, "section.curve"), palette, {
-                let adjustments = draft.clone();
-                let dark = self.dark();
-                grouped_card(
-                    palette,
-                    div()
-                        .p_3()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.muted)
-                                .mb_3()
-                                .whitespace_normal()
-                                .child(t(lang, "color.curveHint")),
-                        )
-                        .child(
-                            canvas(
-                                |_, _, _| (),
-                                move |bounds, _, window, _| {
-                                    paint_lut_curve(bounds, &adjustments, dark, window);
-                                },
-                            )
-                            .w_full()
-                            .h(px(188.)),
-                        ),
-                )
-            }));
-        let right = div()
-            .flex_1()
-            .min_w_0()
             .w_full()
-            .flex()
-            .flex_col()
-            .gap_4()
+            .min_w_0()
+            .child(div().text_xs().text_color(palette.muted).child(format!(
+                "{} · {}",
+                t(lang, "app.active"),
+                active_label(&self.state, lang)
+            )))
+            .child(self.render_color_actions(lang, palette, cx))
             .child(section_block(
                 t(lang, "section.presets"),
                 palette,
-                grouped_card(
-                    palette,
-                    div()
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(t(lang, "preset.title")),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .flex_shrink_0()
-                                        .child(
-                                            Button::new("undo")
-                                                .small()
-                                                .ghost()
-                                                .label(t(lang, "history.undo"))
-                                                .disabled(self.session.past.is_empty())
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.session.undo();
-                                                    cx.notify();
-                                                })),
-                                        )
-                                        .child(
-                                            Button::new("redo")
-                                                .small()
-                                                .ghost()
-                                                .label(t(lang, "history.redo"))
-                                                .disabled(self.session.future.is_empty())
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.session.redo();
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                ),
-                        )
-                        .child(self.render_presets(lang, palette, cx)),
-                ),
+                self.render_presets(lang, palette, cx),
             ))
-            .child(section_block(
-                t(lang, "section.adjustments"),
-                palette,
-                self.render_sliders(lang, palette, cx),
-            ));
+            .child(if stacked {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .w_full()
+                    .min_w_0()
+                    .child(self.render_curve_card(lang, palette, draft.clone()))
+                    .child(section_block(
+                        t(lang, "section.adjustments"),
+                        palette,
+                        self.render_sliders(lang, palette, cx),
+                    ))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .gap_4()
+                    .w_full()
+                    .min_w_0()
+                    .child(div().flex_1().min_w_0().child(self.render_curve_card(
+                        lang,
+                        palette,
+                        draft.clone(),
+                    )))
+                    .child(div().flex_1().min_w_0().child(section_block(
+                        t(lang, "section.adjustments"),
+                        palette,
+                        self.render_sliders(lang, palette, cx),
+                    )))
+                    .into_any_element()
+            })
+    }
 
-        if stacked {
-            div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .w_full()
-                .min_w_0()
-                .child(left)
-                .child(right)
-        } else {
-            div()
-                .flex()
-                .gap_4()
-                .w_full()
-                .min_w_0()
-                .child(left)
-                .child(right)
+    fn render_curve_card(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        adjustments: ColorAdjustments,
+    ) -> impl IntoElement {
+        let dark = self.dark();
+        section_block(
+            t(lang, "section.curve"),
+            palette,
+            grouped_card(
+                palette,
+                div()
+                    .p_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .mb_3()
+                            .whitespace_normal()
+                            .child(t(lang, "color.curveHint")),
+                    )
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                paint_lut_curve(bounds, &adjustments, dark, window);
+                            },
+                        )
+                        .w_full()
+                        .h(px(220.)),
+                    ),
+            ),
+        )
+    }
+
+    fn render_color_actions(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .w_full()
+            .min_w_0()
+            .child(self.render_monitor_pills(lang, palette, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("undo")
+                            .small()
+                            .ghost()
+                            .label(t(lang, "history.undo"))
+                            .disabled(self.session.past.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.session.undo();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("redo")
+                            .small()
+                            .ghost()
+                            .label(t(lang, "history.redo"))
+                            .disabled(self.session.future.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.session.redo();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("neutral")
+                            .small()
+                            .label(t(lang, "color.resetNeutral"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.session.set_draft(ColorAdjustments::default());
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("reset-all")
+                            .small()
+                            .label(t(lang, "app.resetAll"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let _ = this.engine.reset_all_displays();
+                                this.refresh_from_engine();
+                                window.push_notification(
+                                    t(this.lang(), "toast.resetAll").to_string(),
+                                    cx,
+                                );
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("bypass")
+                            .small()
+                            .label(if self.state.bypass {
+                                t(lang, "app.resume")
+                            } else {
+                                t(lang, "app.bypass")
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let enabled = !this.state.bypass;
+                                let _ = this.engine.set_bypass(enabled);
+                                this.refresh_from_engine();
+                                window.push_notification(
+                                    t(
+                                        this.lang(),
+                                        if enabled {
+                                            "toast.bypassOn"
+                                        } else {
+                                            "toast.bypassOff"
+                                        },
+                                    )
+                                    .to_string(),
+                                    cx,
+                                );
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
+    fn render_monitor_pills(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        if self.state.backend.displays.is_empty() {
+            return div()
+                .text_sm()
+                .text_color(palette.muted)
+                .child(t(lang, "display.none"))
+                .into_any_element();
         }
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .min_w_0()
+            .children(
+                self.state
+                    .backend
+                    .displays
+                    .iter()
+                    .enumerate()
+                    .map(|(index, display)| {
+                        let selected = display.id == self.session.draft_display_id;
+                        let id = display.id.clone();
+                        let title = display_title(display, index + 1, lang == AppLanguage::Es);
+                        div()
+                            .id(SharedString::from(format!("display-pill-{}", display.id)))
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(if selected {
+                                palette.accent_soft
+                            } else {
+                                palette.card
+                            })
+                            .border_1()
+                            .border_color(if selected {
+                                palette.accent
+                            } else {
+                                palette.border
+                            })
+                            .text_sm()
+                            .text_color(if selected {
+                                palette.accent
+                            } else {
+                                palette.text
+                            })
+                            .child(title)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.session.select_display(&this.state, &id);
+                                cx.notify();
+                            }))
+                    }),
+            )
+            .into_any_element()
     }
 
     fn render_presets(
@@ -1089,125 +1132,41 @@ impl ChromaApp {
         div()
             .flex()
             .flex_wrap()
-            .gap_2()
+            .gap_3()
             .w_full()
             .min_w_0()
             .children(presets.into_iter().map(|(key, adjustments, color)| {
                 div()
                     .id(SharedString::from(format!("preset-{key}")))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .bg(palette.card_alt)
+                    .flex_1()
+                    .min_w(px(140.))
+                    .p_3()
+                    .rounded(px(16.))
+                    .bg(palette.card)
                     .border_1()
                     .border_color(palette.border)
                     .cursor_pointer()
                     .hover(|style| style.bg(palette.accent_soft))
-                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(color))
+                    .child(div().h(px(8.)).w_full().rounded_full().bg(color).mb_3())
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(palette.text)
-                            .child(t(lang, key).to_string()),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(color))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.text)
+                                    .child(t(lang, key).to_string()),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.session.set_draft(adjustments.clone());
                         cx.notify();
                     }))
             }))
-    }
-
-    fn render_monitors(
-        &self,
-        lang: AppLanguage,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        if self.state.backend.displays.is_empty() {
-            return div()
-                .p_4()
-                .child(t(lang, "display.none"))
-                .into_any_element();
-        }
-        let last = self.state.backend.displays.len().saturating_sub(1);
-        div()
-            .flex()
-            .flex_col()
-            .children(
-                self.state
-                    .backend
-                    .displays
-                    .iter()
-                    .enumerate()
-                    .map(|(index, display)| {
-                        let selected = display.id == self.session.draft_display_id;
-                        let id = display.id.clone();
-                        let title = display_title(display, index + 1, lang == AppLanguage::Es);
-                        let resolution = display_resolution(display);
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("display-{}", display.id)))
-                                    .px_4()
-                                    .py_3()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .min_w_0()
-                                    .cursor_pointer()
-                                    .bg(if selected {
-                                        palette.accent_soft
-                                    } else {
-                                        rgba(0x00000000)
-                                    })
-                                    .hover(|style| style.bg(palette.accent_soft))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .text_color(palette.text)
-                                                    .truncate()
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(palette.muted)
-                                                    .child(resolution),
-                                            ),
-                                    )
-                                    .when(selected, |el| {
-                                        let pending = self.session.has_pending(&self.state);
-                                        el.child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(palette.accent)
-                                                .child(if pending {
-                                                    t(lang, "display.statusDraft")
-                                                } else {
-                                                    t(lang, "display.statusActive")
-                                                }),
-                                        )
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.session.select_display(&this.state, &id);
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(index != last, |el| el.child(hairline(palette)))
-                    }),
-            )
-            .into_any_element()
     }
 
     fn render_sliders(
@@ -1227,7 +1186,7 @@ impl ChromaApp {
                     format!("{:.0}%", draft.brightness * 100.0),
                     &self.sliders.brightness,
                     palette,
-                    true,
+                    palette.fill,
                 ))
                 .child(hairline(palette))
                 .child(slider_row(
@@ -1235,7 +1194,7 @@ impl ChromaApp {
                     format!("{:.0}%", draft.contrast * 100.0),
                     &self.sliders.contrast,
                     palette,
-                    true,
+                    palette.fill,
                 ))
                 .child(hairline(palette))
                 .child(slider_row(
@@ -1243,7 +1202,7 @@ impl ChromaApp {
                     format!("{:.2}", draft.gamma),
                     &self.sliders.gamma,
                     palette,
-                    true,
+                    palette.fill,
                 ))
                 .child(hairline(palette))
                 .child(slider_row(
@@ -1251,7 +1210,7 @@ impl ChromaApp {
                     format!("{} K", draft.temperature),
                     &self.sliders.temperature,
                     palette,
-                    true,
+                    temperature_fill(draft.temperature),
                 ))
                 .child(hairline(palette))
                 .child(slider_row(
@@ -1259,7 +1218,7 @@ impl ChromaApp {
                     format!("{:.0}%", draft.vibrance),
                     &self.sliders.vibrance,
                     palette,
-                    false,
+                    palette.fill,
                 ))
                 .child(hairline(palette))
                 .child(
@@ -1277,7 +1236,7 @@ impl ChromaApp {
                     format!("{:.0}%", draft.gain_r * 100.0),
                     &self.sliders.gain_r,
                     palette,
-                    true,
+                    rgb(0xFF453A),
                 ))
                 .child(hairline(palette))
                 .child(slider_row(
@@ -1285,7 +1244,7 @@ impl ChromaApp {
                     format!("{:.0}%", draft.gain_g * 100.0),
                     &self.sliders.gain_g,
                     palette,
-                    true,
+                    rgb(0x30D158),
                 ))
                 .child(hairline(palette))
                 .child(slider_row(
@@ -1293,7 +1252,7 @@ impl ChromaApp {
                     format!("{:.0}%", draft.gain_b * 100.0),
                     &self.sliders.gain_b,
                     palette,
-                    true,
+                    rgb(0x0A84FF),
                 ))
                 .child(hairline(palette))
                 .child(
@@ -1324,7 +1283,7 @@ impl ChromaApp {
                             format!("{:.2}", draft.gamma_r),
                             &self.sliders.gamma_r,
                             palette,
-                            true,
+                            rgb(0xFF453A),
                         ))
                         .child(hairline(palette))
                         .child(slider_row(
@@ -1332,7 +1291,7 @@ impl ChromaApp {
                             format!("{:.2}", draft.gamma_g),
                             &self.sliders.gamma_g,
                             palette,
-                            true,
+                            rgb(0x30D158),
                         ))
                         .child(hairline(palette))
                         .child(slider_row(
@@ -1340,21 +1299,9 @@ impl ChromaApp {
                             format!("{:.2}", draft.gamma_b),
                             &self.sliders.gamma_b,
                             palette,
-                            true,
+                            rgb(0x0A84FF),
                         ))
-                })
-                .child(hairline(palette))
-                .child(
-                    div().px_4().py_3().child(
-                        Button::new("neutral")
-                            .label(t(lang, "color.resetNeutral"))
-                            .w_full()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.session.set_draft(ColorAdjustments::default());
-                                cx.notify();
-                            })),
-                    ),
-                ),
+                }),
         )
     }
 
@@ -1366,52 +1313,62 @@ impl ChromaApp {
     ) -> impl IntoElement {
         div()
             .w_full()
-            .min_w_0()
             .flex_shrink_0()
-            .px_5()
-            .py_3()
-            .bg(palette.card)
-            .border_t_1()
-            .border_color(palette.border)
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_3()
+            .justify_center()
+            .px_4()
+            .pb_4()
+            .pt_1()
             .child(
                 div()
+                    .max_w(px(520.))
+                    .w_full()
                     .min_w_0()
-                    .flex_1()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(t(lang, "pending.title")),
-            )
-            .child(
-                div()
+                    .px_4()
+                    .py_3()
+                    .rounded_full()
+                    .bg(palette.card)
+                    .border_1()
+                    .border_color(palette.border)
                     .flex()
                     .flex_wrap()
-                    .gap_2()
-                    .flex_shrink_0()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
                     .child(
-                        Button::new("discard")
-                            .label(t(lang, "pending.discard"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.session.discard(&this.state);
-                                window.push_notification(
-                                    t(this.lang(), "toast.discarded").to_string(),
-                                    cx,
-                                );
-                                cx.notify();
-                            })),
+                        div()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(t(lang, "pending.title")),
                     )
                     .child(
-                        Button::new("confirm")
-                            .primary()
-                            .label(t(lang, "pending.confirm"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm_draft(window, cx);
-                                cx.notify();
-                            })),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                Button::new("discard")
+                                    .label(t(lang, "pending.discard"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.session.discard(&this.state);
+                                        window.push_notification(
+                                            t(this.lang(), "toast.discarded").to_string(),
+                                            cx,
+                                        );
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("confirm")
+                                    .primary()
+                                    .label(t(lang, "pending.confirm"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.confirm_draft(window, cx);
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
     }
@@ -2195,11 +2152,23 @@ impl ChromaApp {
     }
 }
 
+fn temperature_fill(kelvin: u32) -> Rgba {
+    let t = ((kelvin.saturating_sub(1000)) as f32 / 9000.0).clamp(0.0, 1.0);
+    let warm = rgb(0xFF9F0A);
+    let cool = rgb(0x64D2FF);
+    Rgba {
+        r: warm.r + (cool.r - warm.r) * t,
+        g: warm.g + (cool.g - warm.g) * t,
+        b: warm.b + (cool.b - warm.b) * t,
+        a: 1.0,
+    }
+}
+
 fn grouped_card(palette: Palette, child: impl IntoElement) -> impl IntoElement {
     div()
         .w_full()
         .min_w_0()
-        .rounded_xl()
+        .rounded(px(16.))
         .bg(palette.card)
         .border_1()
         .border_color(palette.border)
@@ -2246,7 +2215,7 @@ fn slider_row(
     value: String,
     state: &Entity<SliderState>,
     palette: Palette,
-    _bipolar: bool,
+    fill: Rgba,
 ) -> impl IntoElement {
     div()
         .px_4()
@@ -2282,7 +2251,7 @@ fn slider_row(
         .child(
             Slider::new(state)
                 .w_full()
-                .bg(palette.fill)
+                .bg(fill)
                 .text_color(palette.thumb),
         )
 }

@@ -23,12 +23,12 @@ impl Palette {
     pub fn from_theme(theme: AppTheme) -> Self {
         if theme == AppTheme::Light {
             Self {
-                canvas: rgb(0xF5F5F7),
-                sidebar: rgb(0xECECEF),
+                canvas: rgb(0xF2F2F7),
+                sidebar: rgb(0xF5F5F7),
                 card: rgb(0xFFFFFF),
-                card_alt: rgb(0xF2F2F7),
+                card_alt: rgb(0xE5E5EA),
                 border: rgba(0x00000014),
-                hairline: rgba(0x00000014),
+                hairline: rgba(0x3C3C432E),
                 muted: rgb(0x8E8E93),
                 text: rgb(0x1C1C1E),
                 accent: rgb(0x007AFF),
@@ -39,10 +39,10 @@ impl Palette {
             }
         } else {
             Self {
-                canvas: rgb(0x1C1C1E),
-                sidebar: rgb(0x161618),
+                canvas: rgb(0x161618),
+                sidebar: rgb(0x1C1C1E),
                 card: rgb(0x2C2C2E),
-                card_alt: rgb(0x262628),
+                card_alt: rgb(0x242426),
                 border: rgba(0xFFFFFF14),
                 hairline: rgba(0xFFFFFF14),
                 muted: rgb(0x8E8E93),
@@ -70,8 +70,8 @@ pub fn apply_theme(theme: AppTheme, cx: &mut App) {
     );
     let palette = Palette::from_theme(theme);
     Theme::update(cx, |current| {
-        current.radius = px(10.);
-        current.radius_lg = px(12.);
+        current.radius = px(12.);
+        current.radius_lg = px(16.);
         current.font_size = px(13.);
         current.colors.background = palette.canvas.into();
         current.colors.foreground = palette.text.into();

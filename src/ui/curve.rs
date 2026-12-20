@@ -21,8 +21,8 @@ pub fn paint_lut_curve(
         ),
     );
 
-    let canvas = if dark { rgb(0x1C1C1E) } else { rgb(0xF2F2F7) };
-    window.paint_quad(fill(bounds, canvas).corner_radii(px(10.)));
+    let canvas = if dark { rgb(0x242426) } else { rgb(0xF2F2F7) };
+    window.paint_quad(fill(bounds, canvas).corner_radii(px(12.)));
 
     let grid = if dark {
         rgba(0xFFFFFF14)
