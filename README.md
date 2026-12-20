@@ -32,7 +32,7 @@ Download the latest Windows installer from GitHub Releases:
 
 **[ChromaShift latest release](https://github.com/pgonzaalez/chromashift/releases/latest)**
 
-The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.5.0_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, and does not require a separate runtime.
+The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.6.0_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, and does not require a separate runtime.
 
 ### Build from source
 

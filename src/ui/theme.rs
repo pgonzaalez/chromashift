@@ -1,0 +1,142 @@
+use chromashift::models::AppTheme;
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::*;
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub canvas: Rgba,
+    pub sidebar: Rgba,
+    pub card: Rgba,
+    pub card_alt: Rgba,
+    pub border: Rgba,
+    pub hairline: Rgba,
+    pub muted: Rgba,
+    pub text: Rgba,
+    pub accent: Rgba,
+    pub accent_soft: Rgba,
+    pub fill: Rgba,
+    pub thumb: Rgba,
+    pub danger: Rgba,
+}
+
+impl Palette {
+    pub fn from_theme(theme: AppTheme) -> Self {
+        if theme == AppTheme::Light {
+            Self {
+                canvas: rgb(0xF2F2F7),
+                sidebar: rgb(0xF5F5F7),
+                card: rgb(0xFFFFFF),
+                card_alt: rgb(0xE5E5EA),
+                border: rgba(0x00000014),
+                hairline: rgba(0x3C3C432E),
+                muted: rgb(0x8E8E93),
+                text: rgb(0x1C1C1E),
+                accent: rgb(0x007AFF),
+                accent_soft: rgba(0x007AFF1F),
+                fill: rgb(0x007AFF),
+                thumb: rgb(0xFFFFFF),
+                danger: rgb(0xFF3B30),
+            }
+        } else {
+            Self {
+                canvas: rgb(0x161618),
+                sidebar: rgb(0x1C1C1E),
+                card: rgb(0x2C2C2E),
+                card_alt: rgb(0x242426),
+                border: rgba(0xFFFFFF14),
+                hairline: rgba(0xFFFFFF14),
+                muted: rgb(0x8E8E93),
+                text: rgb(0xF5F5F7),
+                accent: rgb(0x0A84FF),
+                accent_soft: rgba(0x0A84FF29),
+                fill: rgb(0x0A84FF),
+                thumb: rgb(0xFFFFFF),
+                danger: rgb(0xFF453A),
+            }
+        }
+    }
+}
+
+pub fn apply_theme(theme: AppTheme, cx: &mut App) {
+    let dark = theme != AppTheme::Light;
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    let palette = Palette::from_theme(theme);
+    Theme::update(cx, |current| {
+        current.radius = px(12.);
+        current.radius_lg = px(16.);
+        current.font_size = px(13.);
+        current.colors.background = palette.canvas.into();
+        current.colors.foreground = palette.text.into();
+        current.colors.border = palette.border.into();
+        current.colors.muted = palette.card_alt.into();
+        current.colors.muted_foreground = palette.muted.into();
+        current.colors.primary = palette.accent.into();
+        current.colors.primary_hover = palette.accent.opacity(0.88).into();
+        current.colors.primary_active = palette.accent.opacity(0.76).into();
+        current.colors.primary_foreground = rgb(0xFFFFFF).into();
+        current.colors.button_primary = palette.accent.into();
+        current.colors.button_primary_hover = palette.accent.opacity(0.88).into();
+        current.colors.button_primary_active = palette.accent.opacity(0.76).into();
+        current.colors.button_primary_foreground = rgb(0xFFFFFF).into();
+        current.colors.button = palette.card_alt.into();
+        current.colors.button_hover = palette.accent_soft.into();
+        current.colors.button_active = palette.accent.opacity(0.22).into();
+        current.colors.button_foreground = palette.text.into();
+        current.colors.secondary = palette.card_alt.into();
+        current.colors.secondary_foreground = palette.text.into();
+        current.colors.accent = palette.accent_soft.into();
+        current.colors.accent_foreground = palette.accent.into();
+        current.colors.sidebar = palette.sidebar.into();
+        current.colors.sidebar_foreground = palette.text.into();
+        current.colors.sidebar_border = palette.border.into();
+        current.colors.sidebar_accent = palette.accent_soft.into();
+        current.colors.sidebar_accent_foreground = palette.accent.into();
+        current.colors.slider_bar = palette.fill.into();
+        current.colors.slider_thumb = palette.thumb.into();
+        current.colors.switch = palette.accent.into();
+        current.colors.switch_thumb = palette.thumb.into();
+        current.colors.input = palette.card.into();
+        current.colors.ring = palette.accent.into();
+        current.colors.tab = palette.card_alt.into();
+        current.colors.tab_active = palette.card.into();
+        current.colors.tab_foreground = palette.muted.into();
+        current.colors.tab_active_foreground = palette.text.into();
+        current.colors.popover = palette.card.into();
+        current.colors.popover_foreground = palette.text.into();
+        current.colors.danger = palette.danger.into();
+    });
+}
+
+pub fn window_size_for_display(cx: &App) -> Size<Pixels> {
+    let mut width = px(1120.);
+    let mut height = px(740.);
+    if let Some(display) = cx.primary_display() {
+        let visible = display.visible_bounds().size;
+        width = width.min(visible.width * 0.94).max(px(640.));
+        height = height.min(visible.height * 0.92).max(px(500.));
+        width = width.min(visible.width);
+        height = height.min(visible.height);
+    }
+    size(width, height)
+}
+
+pub fn minimum_window_size(cx: &App) -> Size<Pixels> {
+    let mut width = px(680.);
+    let mut height = px(520.);
+    if let Some(display) = cx.primary_display() {
+        let visible = display.visible_bounds().size;
+        width = width.min(visible.width * 0.9).max(px(560.));
+        height = height.min(visible.height * 0.88).max(px(460.));
+        width = width.min(visible.width);
+        height = height.min(visible.height);
+    }
+    size(width, height)
+}
