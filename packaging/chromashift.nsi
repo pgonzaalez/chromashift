@@ -27,6 +27,24 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Spanish"
 
+!macro CloseRunningChromaShift
+  DetailPrint "Closing any running ChromaShift instance..."
+  nsExec::ExecToLog 'taskkill /IM chromashift.exe /T'
+  Pop $0
+  Sleep 800
+  nsExec::ExecToLog 'taskkill /IM chromashift.exe /T /F'
+  Pop $0
+  Sleep 400
+!macroend
+
+Function .onInit
+  !insertmacro CloseRunningChromaShift
+FunctionEnd
+
+Function un.onInit
+  !insertmacro CloseRunningChromaShift
+FunctionEnd
+
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "ChromaShift"
 VIAddVersionKey "FileDescription" "ChromaShift Setup"
@@ -36,6 +54,7 @@ VIAddVersionKey "CompanyName" "ChromaShift"
 VIAddVersionKey "LegalCopyright" "Copyright © ChromaShift"
 
 Section "ChromaShift" SecMain
+  !insertmacro CloseRunningChromaShift
   SetOutPath "$INSTDIR"
   File "..\target\release\chromashift.exe"
   File "..\assets\icon.ico"
@@ -57,6 +76,7 @@ Section "ChromaShift" SecMain
 SectionEnd
 
 Section "Uninstall"
+  !insertmacro CloseRunningChromaShift
   Delete "$DESKTOP\ChromaShift.lnk"
   Delete "$SMPROGRAMS\ChromaShift\ChromaShift.lnk"
   Delete "$SMPROGRAMS\ChromaShift\Uninstall.lnk"
