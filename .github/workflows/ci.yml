@@ -57,3 +57,27 @@ jobs:
 
       - name: Build Windows release binary
         run: cargo build --release
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw "Chocolatey failed to install NSIS" }
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          pwsh -File packaging\build-installer.ps1
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $installer = "dist\ChromaShift_${version}_x64-setup.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Installer was not produced at $installer"
+          }
+          Write-Host "Validated $installer"
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChromaShift-windows-installer
+          path: dist/ChromaShift_*_x64-setup.exe
+          if-no-files-found: error
