@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.6.0"
+  !define VERSION "0.6.1"
 !endif
 
 Name "ChromaShift"
@@ -35,6 +35,8 @@ SetCompressor /SOLID lzma
   nsExec::ExecToLog 'taskkill /IM chromashift.exe /T /F'
   Pop $0
   Sleep 400
+  ; v0.5.0/v0.6.0 left this file behind after taskkill; delete it so upgrades launch.
+  Delete "$APPDATA\com.chromashift.app\chromashift.lock"
 !macroend
 
 Function .onInit

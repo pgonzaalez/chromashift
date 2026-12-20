@@ -4,5 +4,7 @@
 mod ui;
 
 fn main() {
+    chromashift::crashlog::install_panic_hook();
+    chromashift::crashlog::log_startup("main entered");
     ui::run();
 }

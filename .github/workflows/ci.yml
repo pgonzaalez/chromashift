@@ -55,6 +55,9 @@ jobs:
         with:
           toolchain: 1.100.1
 
+      - name: Unit tests
+        run: cargo test --lib
+
       - name: Build Windows release binary
         run: cargo build --release
 
