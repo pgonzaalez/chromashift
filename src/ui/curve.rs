@@ -21,13 +21,13 @@ pub fn paint_lut_curve(
         ),
     );
 
-    let canvas = if dark { rgb(0x141416) } else { rgb(0xf7f7f8) };
+    let canvas = if dark { rgb(0x1C1C1E) } else { rgb(0xF2F2F7) };
     window.paint_quad(fill(bounds, canvas).corner_radii(px(10.)));
 
     let grid = if dark {
-        rgba(0x54545873)
+        rgba(0xFFFFFF14)
     } else {
-        rgba(0x3c3c4329)
+        rgba(0x00000014)
     };
     for step in 1..4 {
         let x = plot.origin.x + plot.size.width * (step as f32 / 4.);
@@ -49,15 +49,15 @@ pub fn paint_lut_curve(
         window.paint_path(
             path,
             if dark {
-                rgba(0xebebf538)
+                rgba(0xEBEBF538)
             } else {
-                rgba(0x3c3c4347)
+                rgba(0x3C3C4347)
             },
         );
     }
 
     let points = curve_points(adjustments);
-    let colors = [rgba(0xff453ae6), rgba(0x32d74be6), rgba(0x0a84ffe6)];
+    let colors = [rgba(0xFF453AE6), rgba(0x30D158E6), rgba(0x0A84FFE6)];
     for (channel, color) in colors.into_iter().enumerate() {
         let mut builder = PathBuilder::stroke(px(2.));
         for (index, sample) in points.iter().enumerate() {

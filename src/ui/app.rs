@@ -1,4 +1,5 @@
 use crate::ui::curve::paint_lut_curve;
+use crate::ui::theme::{apply_theme, minimum_window_size, window_size_for_display, Palette};
 use chromashift::autostart::apply_autostart;
 use chromashift::backup::{export_backup, parse_backup};
 use chromashift::engine::Engine;
@@ -19,7 +20,7 @@ use gpui_kit::component::{
     input::{Input, InputState},
     slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
-    Disableable, Selectable, Sizable, Theme, ThemeMode, WindowExt,
+    Disableable, Sizable, WindowExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -34,8 +35,15 @@ pub fn run() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
-            Theme::change(ThemeMode::Dark, None, cx);
-            let bounds = Bounds::centered(None, size(px(1180.), px(780.)), cx);
+            apply_theme(AppTheme::Dark, cx);
+            let mut window_size = window_size_for_display(cx);
+            if let Some(width) = env_pixels("CHROMASHIFT_WIDTH") {
+                window_size.width = width;
+            }
+            if let Some(height) = env_pixels("CHROMASHIFT_HEIGHT") {
+                window_size.height = height;
+            }
+            let bounds = Bounds::centered(None, window_size, cx);
             open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -44,7 +52,7 @@ pub fn run() {
                         appears_transparent: false,
                         traffic_light_position: None,
                     }),
-                    window_min_size: Some(size(px(960.), px(680.))),
+                    window_min_size: Some(minimum_window_size(cx)),
                     ..Default::default()
                 },
                 cx,
@@ -52,6 +60,14 @@ pub fn run() {
             )
             .detach_and_log_err(cx);
         });
+}
+
+fn env_pixels(name: &str) -> Option<Pixels> {
+    std::env::var(name)
+        .ok()
+        .and_then(|raw| raw.parse::<f32>().ok())
+        .filter(|value| *value >= 320.0)
+        .map(px)
 }
 
 fn claim_single_instance() -> bool {
@@ -124,15 +140,31 @@ pub struct ChromaApp {
     checking_update: bool,
     last_applied: Option<(ColorAdjustments, String)>,
     hidden_to_tray: bool,
+    applied_theme: AppTheme,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ChromaApp {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (engine, foreground_rx) = Engine::initialize().expect("engine");
-        let state = engine.snapshot();
+        let mut state = engine.snapshot();
+        if env_theme().is_some() || env_language().is_some() {
+            let mut config = state.config.clone();
+            if let Some(theme) = env_theme() {
+                config.settings.theme = theme;
+            }
+            if let Some(language) = env_language() {
+                config.settings.language = language;
+            }
+            if let Ok(saved) = engine.save_config(config) {
+                state = saved;
+            }
+        }
         apply_theme(state.config.settings.theme, cx);
-        let session = Session::from_state(&state);
+        let mut session = Session::from_state(&state);
+        if let Some(view) = env_view() {
+            session.view = view;
+        }
         let sliders = SliderBank::from_adjustments(&session.draft, cx);
         let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre"));
         let app_exe = cx.new(|cx| InputState::new(window, cx).placeholder("app.exe"));
@@ -149,6 +181,19 @@ impl ChromaApp {
             let _ = apply_autostart(true);
         }
 
+        let applied_theme = state.config.settings.theme;
+        let last_applied = Some((
+            state.applied_adjustments.clone(),
+            state.applied_display_id.clone(),
+        ));
+        if env_flag("CHROMASHIFT_PENDING") {
+            session.set_draft(ColorAdjustments {
+                brightness: 0.86,
+                temperature: 4200,
+                vibrance: 8.0,
+                ..ColorAdjustments::default()
+            });
+        }
         let mut app = Self {
             engine,
             session,
@@ -163,8 +208,9 @@ impl ChromaApp {
             foreground_rx,
             update: None,
             checking_update: false,
-            last_applied: None,
+            last_applied,
             hidden_to_tray: false,
+            applied_theme,
             _subscriptions: Vec::new(),
         };
         app.bind_sliders(window, cx);
@@ -338,7 +384,6 @@ impl ChromaApp {
         if let Ok(state) = self.engine.save_config(config) {
             let _ = apply_autostart(start);
             let _ = self.hotkeys.sync(&state.config.hotkeys);
-            apply_theme_later(state.config.settings.theme);
             self.state = state;
         }
     }
@@ -423,6 +468,14 @@ impl ChromaApp {
     fn dark(&self) -> bool {
         self.state.config.settings.theme == AppTheme::Dark
     }
+
+    fn sync_theme(&mut self, cx: &mut Context<Self>) {
+        let theme = self.state.config.settings.theme;
+        if theme != self.applied_theme {
+            apply_theme(theme, cx);
+            self.applied_theme = theme;
+        }
+    }
 }
 
 impl SliderBank {
@@ -480,96 +533,124 @@ enum SliderField {
     GammaB,
 }
 
-fn apply_theme(theme: AppTheme, cx: &mut App) {
-    Theme::change(
-        if theme == AppTheme::Light {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
-        },
-        None,
-        cx,
-    );
+fn env_flag(name: &str) -> bool {
+    matches!(
+        std::env::var(name).ok().as_deref(),
+        Some("1" | "true" | "TRUE" | "yes")
+    )
 }
 
-fn apply_theme_later(_theme: AppTheme) {}
+fn env_theme() -> Option<AppTheme> {
+    match std::env::var("CHROMASHIFT_THEME")
+        .ok()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "light" => Some(AppTheme::Light),
+        "dark" => Some(AppTheme::Dark),
+        _ => None,
+    }
+}
+
+fn env_language() -> Option<AppLanguage> {
+    match std::env::var("CHROMASHIFT_LANG")
+        .ok()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "en" => Some(AppLanguage::En),
+        "es" => Some(AppLanguage::Es),
+        _ => None,
+    }
+}
+
+fn env_view() -> Option<View> {
+    match std::env::var("CHROMASHIFT_VIEW")
+        .ok()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "color" => Some(View::Color),
+        "per-app" | "perapp" => Some(View::PerApp),
+        "profiles" => Some(View::Profiles),
+        "schedule" => Some(View::Schedule),
+        "keys" | "hotkeys" => Some(View::Keys),
+        "settings" => Some(View::Settings),
+        _ => None,
+    }
+}
 
 impl Render for ChromaApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        apply_theme(self.state.config.settings.theme, cx);
+        self.sync_theme(cx);
         self.sync_sliders(window, cx);
         let lang = self.lang();
-        let dark = self.dark();
+        let palette = Palette::from_theme(self.state.config.settings.theme);
         let pending = self.session.has_pending(&self.state);
-        let bg = if dark { rgb(0x111113) } else { rgb(0xf4f4f5) };
-        let sidebar = if dark { rgb(0x17171a) } else { rgb(0xffffff) };
-        let card = if dark { rgb(0x1c1c20) } else { rgb(0xffffff) };
-        let border = if dark { rgb(0x2a2a2e) } else { rgb(0xe4e4e7) };
-        let muted = if dark { rgb(0xa1a1aa) } else { rgb(0x71717a) };
-        let text = if dark { rgb(0xf4f4f5) } else { rgb(0x18181b) };
-        let accent = rgb(0x3b82f6);
+        let viewport = window.viewport_size();
+        let compact = viewport.width < px(900.);
+        let stacked = viewport.width < px(860.);
+        let sidebar_width = if viewport.width < px(740.) {
+            px(168.)
+        } else if compact {
+            px(188.)
+        } else {
+            px(220.)
+        };
 
         div()
             .id("chromashift-root")
             .size_full()
+            .overflow_hidden()
             .flex()
-            .bg(bg)
-            .text_color(text)
+            .bg(palette.canvas)
+            .text_color(palette.text)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.handle_key(event, window, cx);
             }))
-            .child(self.render_sidebar(
-                lang,
-                Palette {
-                    sidebar,
-                    border,
-                    muted,
-                    text,
-                    accent,
-                },
-                cx,
-            ))
+            .child(self.render_sidebar(lang, palette, sidebar_width, cx))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .child(self.render_header(lang, muted, text, cx))
+                    .child(self.render_header(lang, palette, compact, cx))
                     .child(
                         div()
                             .id("workspace")
                             .flex_1()
                             .min_h_0()
+                            .min_w_0()
                             .overflow_y_scroll()
-                            .px_8()
+                            .px_5()
                             .py_4()
                             .child(match self.session.view {
                                 View::Color => self
-                                    .render_color(lang, card, border, muted, text, cx)
+                                    .render_color(lang, palette, stacked, cx)
                                     .into_any_element(),
-                                View::PerApp => self
-                                    .render_per_app(lang, card, border, muted, text, cx)
-                                    .into_any_element(),
-                                View::Profiles => self
-                                    .render_profiles(lang, card, border, muted, text, cx)
-                                    .into_any_element(),
-                                View::Schedule => self
-                                    .render_schedule(lang, card, border, muted, text, cx)
-                                    .into_any_element(),
-                                View::Keys => self
-                                    .render_keys(lang, card, border, muted, text)
-                                    .into_any_element(),
-                                View::Settings => self
-                                    .render_settings(lang, card, border, muted, text, cx)
-                                    .into_any_element(),
+                                View::PerApp => {
+                                    self.render_per_app(lang, palette, cx).into_any_element()
+                                }
+                                View::Profiles => {
+                                    self.render_profiles(lang, palette, cx).into_any_element()
+                                }
+                                View::Schedule => {
+                                    self.render_schedule(lang, palette, cx).into_any_element()
+                                }
+                                View::Keys => self.render_keys(lang, palette).into_any_element(),
+                                View::Settings => {
+                                    self.render_settings(lang, palette, cx).into_any_element()
+                                }
                             }),
                     )
                     .when(pending && self.session.safety.is_none(), |el| {
-                        el.child(self.render_pending(lang, card, border, cx))
+                        el.child(self.render_pending(lang, palette, cx))
                     })
                     .when(self.session.safety.is_some(), |el| {
-                        el.child(self.render_safety(lang, card, border, cx))
+                        el.child(self.render_safety(lang, palette, cx))
                     }),
             )
     }
@@ -609,13 +690,9 @@ impl ChromaApp {
         &self,
         lang: AppLanguage,
         palette: Palette,
+        width: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let sidebar = palette.sidebar;
-        let border = palette.border;
-        let muted = palette.muted;
-        let text = palette.text;
-        let accent = palette.accent;
         let nav = [
             (View::Color, "nav.color"),
             (View::PerApp, "nav.perApp"),
@@ -625,26 +702,29 @@ impl ChromaApp {
             (View::Settings, "nav.settings"),
         ];
         div()
-            .w(px(232.))
+            .w(width)
+            .flex_shrink_0()
             .h_full()
+            .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(sidebar)
+            .bg(palette.sidebar)
             .border_r_1()
-            .border_color(border)
+            .border_color(palette.border)
             .px_3()
             .py_4()
             .child(
                 div()
-                    .px_3()
-                    .pb_5()
+                    .px_2()
+                    .pb_4()
+                    .min_w_0()
                     .child(
                         div()
-                            .text_xl()
+                            .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("ChromaShift"),
                     )
-                    .child(div().text_xs().text_color(muted).child(tf(
+                    .child(div().text_xs().text_color(palette.muted).child(tf(
                         lang,
                         "app.version",
                         &[("version", APP_VERSION.into())],
@@ -661,16 +741,17 @@ impl ChromaApp {
                             .id(SharedString::from(format!("nav-{key}")))
                             .px_3()
                             .py_2()
-                            .rounded_md()
+                            .rounded_full()
                             .cursor_pointer()
+                            .min_w_0()
                             .bg(if active {
-                                accent.opacity(0.14)
+                                palette.accent_soft
                             } else {
                                 rgba(0x00000000)
                             })
-                            .text_color(if active { accent } else { text })
-                            .hover(|style| style.bg(accent.opacity(0.08)))
-                            .child(t(lang, key).to_string())
+                            .text_color(if active { palette.accent } else { palette.text })
+                            .hover(|style| style.bg(palette.accent_soft))
+                            .child(div().truncate().child(t(lang, key).to_string()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.view = view;
                                 cx.notify();
@@ -680,22 +761,25 @@ impl ChromaApp {
             .child(div().flex_1())
             .child(
                 div()
-                    .rounded_lg()
+                    .rounded_xl()
+                    .bg(palette.card)
                     .border_1()
-                    .border_color(border)
+                    .border_color(palette.border)
                     .px_3()
                     .py_3()
                     .mb_3()
+                    .min_w_0()
                     .child(
                         div()
                             .text_xs()
-                            .text_color(muted)
+                            .text_color(palette.muted)
                             .child(t(lang, "app.active")),
                     )
                     .child(
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
                             .child(active_label(&self.state, lang)),
                     ),
             )
@@ -743,8 +827,8 @@ impl ChromaApp {
     fn render_header(
         &self,
         lang: AppLanguage,
-        muted: Rgba,
-        text: Rgba,
+        palette: Palette,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (title, subtitle) = match self.session.view {
@@ -756,155 +840,221 @@ impl ChromaApp {
             View::Settings => ("settings.title", "settings.subtitle"),
         };
         div()
-            .px_8()
-            .pt_6()
+            .px_5()
+            .pt_5()
             .pb_2()
             .flex()
+            .flex_wrap()
+            .items_start()
             .justify_between()
-            .gap_4()
+            .gap_3()
+            .min_w_0()
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         div()
                             .text_2xl()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(text)
+                            .text_color(palette.text)
                             .child(t(lang, title)),
                     )
-                    .child(div().text_sm().text_color(muted).child(t(lang, subtitle))),
+                    .when(!compact, |el| {
+                        el.child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.muted)
+                                .whitespace_normal()
+                                .child(t(lang, subtitle)),
+                        )
+                    }),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Button::new("lang-es")
-                            .small()
-                            .label("ES")
-                            .selected(lang == AppLanguage::Es)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let mut config = this.state.config.clone();
-                                config.settings.language = AppLanguage::Es;
-                                this.persist(config);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("lang-en")
-                            .small()
-                            .label("EN")
-                            .selected(lang == AppLanguage::En)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let mut config = this.state.config.clone();
-                                config.settings.language = AppLanguage::En;
-                                this.persist(config);
-                                cx.notify();
-                            })),
-                    ),
-            )
+            .child(self.segmented_language(lang, palette, cx))
+    }
+
+    fn segmented_language(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .p(px(2.))
+            .rounded_lg()
+            .bg(palette.card_alt)
+            .border_1()
+            .border_color(palette.border)
+            .child(segment_button(
+                "lang-es",
+                "ES",
+                lang == AppLanguage::Es,
+                palette,
+                cx.listener(|this: &mut ChromaApp, _, _, cx| {
+                    let mut config = this.state.config.clone();
+                    config.settings.language = AppLanguage::Es;
+                    this.persist(config);
+                    cx.notify();
+                }),
+            ))
+            .child(segment_button(
+                "lang-en",
+                "EN",
+                lang == AppLanguage::En,
+                palette,
+                cx.listener(|this: &mut ChromaApp, _, _, cx| {
+                    let mut config = this.state.config.clone();
+                    config.settings.language = AppLanguage::En;
+                    this.persist(config);
+                    cx.notify();
+                }),
+            ))
     }
 
     fn render_color(
         &self,
         lang: AppLanguage,
-        card: Rgba,
-        border: Rgba,
-        muted: Rgba,
-        text: Rgba,
+        palette: Palette,
+        stacked: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let draft = self.session.draft.clone();
-        div()
+        let left = div()
+            .flex_1()
+            .min_w_0()
+            .w_full()
             .flex()
+            .flex_col()
             .gap_4()
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(self.card(card, border, {
-                        div()
-                            .child(section_title(t(lang, "display.picker"), text))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .mb_3()
-                                    .child(t(lang, "display.pickerHint")),
+            .child(section_block(
+                t(lang, "section.displays"),
+                palette,
+                grouped_card(palette, self.render_monitors(lang, palette, cx)),
+            ))
+            .child(section_block(t(lang, "section.curve"), palette, {
+                let adjustments = draft.clone();
+                let dark = self.dark();
+                grouped_card(
+                    palette,
+                    div()
+                        .p_3()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.muted)
+                                .mb_3()
+                                .whitespace_normal()
+                                .child(t(lang, "color.curveHint")),
+                        )
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, _, window, _| {
+                                    paint_lut_curve(bounds, &adjustments, dark, window);
+                                },
                             )
-                            .child(self.render_monitors(lang, border, muted, text, cx))
-                    }))
-                    .child(self.card(card, border, {
-                        let adjustments = draft.clone();
-                        let dark = self.dark();
-                        div()
-                            .child(section_title(t(lang, "color.curve"), text))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .mb_3()
-                                    .child(t(lang, "color.curveHint")),
-                            )
-                            .child(
-                                canvas(
-                                    |_, _, _| (),
-                                    move |bounds, _, window, _| {
-                                        paint_lut_curve(bounds, &adjustments, dark, window);
-                                    },
+                            .w_full()
+                            .h(px(188.)),
+                        ),
+                )
+            }));
+        let right = div()
+            .flex_1()
+            .min_w_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(section_block(
+                t(lang, "section.presets"),
+                palette,
+                grouped_card(
+                    palette,
+                    div()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(t(lang, "preset.title")),
                                 )
-                                .w_full()
-                                .h(px(196.)),
-                            )
-                    })),
-            )
-            .child(
-                div()
-                    .w(px(420.))
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(self.card(card, border, {
-                        div()
-                            .flex()
-                            .justify_between()
-                            .mb_3()
-                            .child(section_title(t(lang, "preset.title"), text))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(
-                                        Button::new("undo")
-                                            .small()
-                                            .label(t(lang, "history.undo"))
-                                            .disabled(self.session.past.is_empty())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.session.undo();
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("redo")
-                                            .small()
-                                            .label(t(lang, "history.redo"))
-                                            .disabled(self.session.future.is_empty())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.session.redo();
-                                                cx.notify();
-                                            })),
-                                    ),
-                            )
-                            .child(self.render_presets(lang, cx))
-                    }))
-                    .child(self.card(card, border, self.render_sliders(lang, muted, text, cx))),
-            )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_2()
+                                        .flex_shrink_0()
+                                        .child(
+                                            Button::new("undo")
+                                                .small()
+                                                .ghost()
+                                                .label(t(lang, "history.undo"))
+                                                .disabled(self.session.past.is_empty())
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.session.undo();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("redo")
+                                                .small()
+                                                .ghost()
+                                                .label(t(lang, "history.redo"))
+                                                .disabled(self.session.future.is_empty())
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.session.redo();
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        )
+                        .child(self.render_presets(lang, palette, cx)),
+                ),
+            ))
+            .child(section_block(
+                t(lang, "section.adjustments"),
+                palette,
+                self.render_sliders(lang, palette, cx),
+            ));
+
+        if stacked {
+            div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .w_full()
+                .min_w_0()
+                .child(left)
+                .child(right)
+        } else {
+            div()
+                .flex()
+                .gap_4()
+                .w_full()
+                .min_w_0()
+                .child(left)
+                .child(right)
+        }
     }
 
-    fn render_presets(&self, lang: AppLanguage, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_presets(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let presets = [
-            ("preset.neutral", ColorAdjustments::default()),
+            ("preset.neutral", ColorAdjustments::default(), rgb(0x8E8E93)),
             (
                 "preset.night",
                 ColorAdjustments {
@@ -913,6 +1063,7 @@ impl ChromaApp {
                     vibrance: 8.0,
                     ..ColorAdjustments::default()
                 },
+                rgb(0xFF9F0A),
             ),
             (
                 "preset.gaming",
@@ -922,6 +1073,7 @@ impl ChromaApp {
                     vibrance: 70.0,
                     ..ColorAdjustments::default()
                 },
+                rgb(0x30D158),
             ),
             (
                 "preset.cinema",
@@ -931,16 +1083,36 @@ impl ChromaApp {
                     vibrance: 42.0,
                     ..ColorAdjustments::default()
                 },
+                rgb(0xBF5AF2),
             ),
         ];
         div()
             .flex()
             .flex_wrap()
             .gap_2()
-            .children(presets.into_iter().map(|(key, adjustments)| {
-                Button::new(SharedString::from(format!("preset-{key}")))
-                    .small()
-                    .label(t(lang, key))
+            .w_full()
+            .min_w_0()
+            .children(presets.into_iter().map(|(key, adjustments, color)| {
+                div()
+                    .id(SharedString::from(format!("preset-{key}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .bg(palette.card_alt)
+                    .border_1()
+                    .border_color(palette.border)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(palette.accent_soft))
+                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(color))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(palette.text)
+                            .child(t(lang, key).to_string()),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.session.set_draft(adjustments.clone());
                         cx.notify();
@@ -951,18 +1123,19 @@ impl ChromaApp {
     fn render_monitors(
         &self,
         lang: AppLanguage,
-        border: Rgba,
-        muted: Rgba,
-        text: Rgba,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if self.state.backend.displays.is_empty() {
-            return div().child(t(lang, "display.none")).into_any_element();
+            return div()
+                .p_4()
+                .child(t(lang, "display.none"))
+                .into_any_element();
         }
+        let last = self.state.backend.displays.len().saturating_sub(1);
         div()
             .flex()
             .flex_col()
-            .gap_2()
             .children(
                 self.state
                     .backend
@@ -975,19 +1148,63 @@ impl ChromaApp {
                         let title = display_title(display, index + 1, lang == AppLanguage::Es);
                         let resolution = display_resolution(display);
                         div()
-                            .id(SharedString::from(format!("display-{}", display.id)))
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if selected { rgb(0x3b82f6) } else { border })
-                            .cursor_pointer()
-                            .child(div().text_sm().text_color(text).child(title))
-                            .child(div().text_xs().text_color(muted).child(resolution))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.session.select_display(&this.state, &id);
-                                cx.notify();
-                            }))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("display-{}", display.id)))
+                                    .px_4()
+                                    .py_3()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .min_w_0()
+                                    .cursor_pointer()
+                                    .bg(if selected {
+                                        palette.accent_soft
+                                    } else {
+                                        rgba(0x00000000)
+                                    })
+                                    .hover(|style| style.bg(palette.accent_soft))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(palette.text)
+                                                    .truncate()
+                                                    .child(title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(palette.muted)
+                                                    .child(resolution),
+                                            ),
+                                    )
+                                    .when(selected, |el| {
+                                        let pending = self.session.has_pending(&self.state);
+                                        el.child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(palette.accent)
+                                                .child(if pending {
+                                                    t(lang, "display.statusDraft")
+                                                } else {
+                                                    t(lang, "display.statusActive")
+                                                }),
+                                        )
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.session.select_display(&this.state, &id);
+                                        cx.notify();
+                                    })),
+                            )
+                            .when(index != last, |el| el.child(hairline(palette)))
                     }),
             )
             .into_any_element()
@@ -996,151 +1213,185 @@ impl ChromaApp {
     fn render_sliders(
         &self,
         lang: AppLanguage,
-        muted: Rgba,
-        text: Rgba,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let draft = &self.session.draft;
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(slider_row(
-                t(lang, "color.brightness"),
-                format!("{:.0}%", draft.brightness * 100.0),
-                &self.sliders.brightness,
-                muted,
-                text,
-            ))
-            .child(slider_row(
-                t(lang, "color.contrast"),
-                format!("{:.0}%", draft.contrast * 100.0),
-                &self.sliders.contrast,
-                muted,
-                text,
-            ))
-            .child(slider_row(
-                t(lang, "color.gamma"),
-                format!("{:.2}", draft.gamma),
-                &self.sliders.gamma,
-                muted,
-                text,
-            ))
-            .child(slider_row(
-                t(lang, "color.temperature"),
-                format!("{} K", draft.temperature),
-                &self.sliders.temperature,
-                muted,
-                text,
-            ))
-            .child(slider_row(
-                t(lang, "color.vibrance"),
-                format!("{:.0}%", draft.vibrance),
-                &self.sliders.vibrance,
-                muted,
-                text,
-            ))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(t(lang, "color.gain")),
-            )
-            .child(slider_row(
-                t(lang, "color.gainR"),
-                format!("{:.0}%", draft.gain_r * 100.0),
-                &self.sliders.gain_r,
-                muted,
-                text,
-            ))
-            .child(slider_row(
-                t(lang, "color.gainG"),
-                format!("{:.0}%", draft.gain_g * 100.0),
-                &self.sliders.gain_g,
-                muted,
-                text,
-            ))
-            .child(slider_row(
-                t(lang, "color.gainB"),
-                format!("{:.0}%", draft.gain_b * 100.0),
-                &self.sliders.gain_b,
-                muted,
-                text,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_sm().child(t(lang, "color.perChannel")))
-                    .child(
-                        Switch::new("per-channel")
-                            .checked(draft.per_channel_gamma)
-                            .on_change(cx.listener(|this, checked, _, cx| {
-                                let mut next = this.session.draft.clone();
-                                next.per_channel_gamma = *checked;
-                                this.session.set_draft(next);
+        grouped_card(
+            palette,
+            div()
+                .flex()
+                .flex_col()
+                .child(slider_row(
+                    t(lang, "color.brightness"),
+                    format!("{:.0}%", draft.brightness * 100.0),
+                    &self.sliders.brightness,
+                    palette,
+                    true,
+                ))
+                .child(hairline(palette))
+                .child(slider_row(
+                    t(lang, "color.contrast"),
+                    format!("{:.0}%", draft.contrast * 100.0),
+                    &self.sliders.contrast,
+                    palette,
+                    true,
+                ))
+                .child(hairline(palette))
+                .child(slider_row(
+                    t(lang, "color.gamma"),
+                    format!("{:.2}", draft.gamma),
+                    &self.sliders.gamma,
+                    palette,
+                    true,
+                ))
+                .child(hairline(palette))
+                .child(slider_row(
+                    t(lang, "color.temperature"),
+                    format!("{} K", draft.temperature),
+                    &self.sliders.temperature,
+                    palette,
+                    true,
+                ))
+                .child(hairline(palette))
+                .child(slider_row(
+                    t(lang, "color.vibrance"),
+                    format!("{:.0}%", draft.vibrance),
+                    &self.sliders.vibrance,
+                    palette,
+                    false,
+                ))
+                .child(hairline(palette))
+                .child(
+                    div()
+                        .px_4()
+                        .pt_3()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.muted)
+                        .child(t(lang, "section.gain").to_uppercase()),
+                )
+                .child(slider_row(
+                    t(lang, "color.gainR"),
+                    format!("{:.0}%", draft.gain_r * 100.0),
+                    &self.sliders.gain_r,
+                    palette,
+                    true,
+                ))
+                .child(hairline(palette))
+                .child(slider_row(
+                    t(lang, "color.gainG"),
+                    format!("{:.0}%", draft.gain_g * 100.0),
+                    &self.sliders.gain_g,
+                    palette,
+                    true,
+                ))
+                .child(hairline(palette))
+                .child(slider_row(
+                    t(lang, "color.gainB"),
+                    format!("{:.0}%", draft.gain_b * 100.0),
+                    &self.sliders.gain_b,
+                    palette,
+                    true,
+                ))
+                .child(hairline(palette))
+                .child(
+                    div()
+                        .px_4()
+                        .py_3()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .min_w_0()
+                        .child(div().text_sm().min_w_0().child(t(lang, "color.perChannel")))
+                        .child(
+                            Switch::new("per-channel")
+                                .checked(draft.per_channel_gamma)
+                                .on_change(cx.listener(|this, checked, _, cx| {
+                                    let mut next = this.session.draft.clone();
+                                    next.per_channel_gamma = *checked;
+                                    this.session.set_draft(next);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .when(draft.per_channel_gamma, |el| {
+                    el.child(hairline(palette))
+                        .child(slider_row(
+                            t(lang, "color.red"),
+                            format!("{:.2}", draft.gamma_r),
+                            &self.sliders.gamma_r,
+                            palette,
+                            true,
+                        ))
+                        .child(hairline(palette))
+                        .child(slider_row(
+                            t(lang, "color.green"),
+                            format!("{:.2}", draft.gamma_g),
+                            &self.sliders.gamma_g,
+                            palette,
+                            true,
+                        ))
+                        .child(hairline(palette))
+                        .child(slider_row(
+                            t(lang, "color.blue"),
+                            format!("{:.2}", draft.gamma_b),
+                            &self.sliders.gamma_b,
+                            palette,
+                            true,
+                        ))
+                })
+                .child(hairline(palette))
+                .child(
+                    div().px_4().py_3().child(
+                        Button::new("neutral")
+                            .label(t(lang, "color.resetNeutral"))
+                            .w_full()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.session.set_draft(ColorAdjustments::default());
                                 cx.notify();
                             })),
                     ),
-            )
-            .when(draft.per_channel_gamma, |el| {
-                el.child(slider_row(
-                    t(lang, "color.red"),
-                    format!("{:.2}", draft.gamma_r),
-                    &self.sliders.gamma_r,
-                    muted,
-                    text,
-                ))
-                .child(slider_row(
-                    t(lang, "color.green"),
-                    format!("{:.2}", draft.gamma_g),
-                    &self.sliders.gamma_g,
-                    muted,
-                    text,
-                ))
-                .child(slider_row(
-                    t(lang, "color.blue"),
-                    format!("{:.2}", draft.gamma_b),
-                    &self.sliders.gamma_b,
-                    muted,
-                    text,
-                ))
-            })
-            .child(
-                Button::new("neutral")
-                    .label(t(lang, "color.resetNeutral"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.session.set_draft(ColorAdjustments::default());
-                        cx.notify();
-                    })),
-            )
+                ),
+        )
     }
 
     fn render_pending(
         &self,
         lang: AppLanguage,
-        card: Rgba,
-        border: Rgba,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
-            .mx_8()
-            .mb_4()
-            .px_4()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .px_5()
             .py_3()
-            .rounded_lg()
-            .bg(card)
-            .border_1()
-            .border_color(border)
+            .bg(palette.card)
+            .border_t_1()
+            .border_color(palette.border)
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .child(t(lang, "pending.title"))
+            .gap_3()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t(lang, "pending.title")),
+            )
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
+                    .flex_shrink_0()
                     .child(
                         Button::new("discard")
                             .label(t(lang, "pending.discard"))
@@ -1168,8 +1419,7 @@ impl ChromaApp {
     fn render_safety(
         &self,
         lang: AppLanguage,
-        card: Rgba,
-        border: Rgba,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let seconds = self
@@ -1184,22 +1434,30 @@ impl ChromaApp {
             .flex()
             .items_center()
             .justify_center()
+            .px_4()
             .bg(rgba(0x00000088))
             .child(
                 div()
-                    .w(px(420.))
+                    .w_full()
+                    .max_w(px(420.))
                     .p_5()
                     .rounded_xl()
-                    .bg(card)
+                    .bg(palette.card)
                     .border_1()
-                    .border_color(border)
+                    .border_color(palette.border)
                     .child(
                         div()
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t(lang, "safety.title")),
                     )
-                    .child(div().mt_2().text_sm().child(t(lang, "safety.body")))
+                    .child(
+                        div()
+                            .mt_2()
+                            .text_sm()
+                            .whitespace_normal()
+                            .child(t(lang, "safety.body")),
+                    )
                     .child(div().mt_3().text_sm().child(tf(
                         lang,
                         "safety.countdown",
@@ -1209,6 +1467,7 @@ impl ChromaApp {
                         div()
                             .mt_4()
                             .flex()
+                            .flex_wrap()
                             .justify_end()
                             .gap_2()
                             .child(
@@ -1243,21 +1502,21 @@ impl ChromaApp {
     fn render_profiles(
         &self,
         lang: AppLanguage,
-        card: Rgba,
-        border: Rgba,
-        muted: Rgba,
-        text: Rgba,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .w_full()
+            .min_w_0()
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
-                    .child(Input::new(&self.profile_name).w(px(240.)))
+                    .child(Input::new(&self.profile_name).w(px(240.)).max_w_full())
                     .child(
                         Button::new("save-profile")
                             .primary()
@@ -1281,29 +1540,38 @@ impl ChromaApp {
                 let id = profile.id.clone();
                 let builtin = is_builtin_profile(profile);
                 let name = localized_profile_name(&profile.id, &profile.name, lang);
-                self.card(card, border, {
+                grouped_card(
+                    palette,
                     div()
+                        .px_4()
+                        .py_3()
                         .flex()
+                        .flex_wrap()
                         .justify_between()
                         .items_center()
+                        .gap_3()
                         .child(
                             div()
+                                .min_w_0()
                                 .child(
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(text)
+                                        .text_color(palette.text)
                                         .child(name),
                                 )
-                                .child(div().text_xs().text_color(muted).child(if builtin {
-                                    t(lang, "profiles.builtin")
-                                } else {
-                                    t(lang, "profiles.custom")
-                                })),
+                                .child(div().text_xs().text_color(palette.muted).child(
+                                    if builtin {
+                                        t(lang, "profiles.builtin")
+                                    } else {
+                                        t(lang, "profiles.custom")
+                                    },
+                                )),
                         )
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .gap_2()
                                 .child(
                                     Button::new(SharedString::from(format!("apply-{id}")))
@@ -1370,29 +1638,29 @@ impl ChromaApp {
                                             }
                                         })),
                                 ),
-                        )
-                })
+                        ),
+                )
             }))
     }
 
     fn render_per_app(
         &self,
         lang: AppLanguage,
-        card: Rgba,
-        border: Rgba,
-        muted: Rgba,
-        text: Rgba,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .w_full()
+            .min_w_0()
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
-                    .child(Input::new(&self.app_exe).w(px(280.)))
+                    .child(Input::new(&self.app_exe).w(px(280.)).max_w_full())
                     .child(
                         Button::new("add-app")
                             .primary()
@@ -1418,30 +1686,43 @@ impl ChromaApp {
                     ),
             )
             .when(self.state.config.app_rules.is_empty(), |el| {
-                el.child(self.card(card, border, {
+                el.child(grouped_card(
+                    palette,
                     div()
-                        .child(section_title(t(lang, "perApp.emptyTitle"), text))
+                        .p_4()
+                        .child(section_title(t(lang, "perApp.emptyTitle"), palette.text))
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(muted)
+                                .text_color(palette.muted)
+                                .whitespace_normal()
                                 .child(t(lang, "perApp.emptyBody")),
-                        )
-                }))
+                        ),
+                ))
             })
             .children(self.state.config.app_rules.iter().map(|rule| {
                 let id = rule.id.clone();
-                self.card(card, border, {
+                grouped_card(
+                    palette,
                     div()
+                        .px_4()
+                        .py_3()
                         .flex()
+                        .flex_wrap()
                         .justify_between()
-                        .child(div().child(rule.executable.clone()).child(
-                            div().text_xs().text_color(muted).child(if rule.enabled {
-                                t(lang, "perApp.enabled")
-                            } else {
-                                t(lang, "perApp.disabled")
-                            }),
-                        ))
+                        .gap_3()
+                        .child(
+                            div().min_w_0().child(rule.executable.clone()).child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.muted)
+                                    .child(if rule.enabled {
+                                        t(lang, "perApp.enabled")
+                                    } else {
+                                        t(lang, "perApp.disabled")
+                                    }),
+                            ),
+                        )
                         .child(
                             Button::new(SharedString::from(format!("del-rule-{id}")))
                                 .small()
@@ -1455,30 +1736,31 @@ impl ChromaApp {
                                         cx.notify();
                                     }
                                 })),
-                        )
-                })
+                        ),
+                )
             }))
     }
 
     fn render_schedule(
         &self,
         lang: AppLanguage,
-        card: Rgba,
-        border: Rgba,
-        muted: Rgba,
-        text: Rgba,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let schedule = self.state.config.schedule.clone();
-        self.card(card, border, {
+        grouped_card(
+            palette,
             div()
                 .flex()
                 .flex_col()
-                .gap_3()
                 .child(
                     div()
+                        .px_4()
+                        .py_3()
                         .flex()
                         .justify_between()
+                        .items_center()
+                        .gap_3()
                         .child(t(lang, "schedule.enable"))
                         .child(
                             Switch::new("schedule-enable")
@@ -1491,62 +1773,73 @@ impl ChromaApp {
                                 })),
                         ),
                 )
+                .child(hairline(palette))
                 .child(
                     div()
+                        .px_4()
+                        .pt_3()
                         .text_sm()
-                        .text_color(muted)
+                        .text_color(palette.muted)
                         .child(t(lang, "schedule.nightStart")),
                 )
-                .child(Input::new(&self.night_start))
+                .child(div().px_4().pb_3().child(Input::new(&self.night_start)))
                 .child(
                     div()
+                        .px_4()
                         .text_sm()
-                        .text_color(muted)
+                        .text_color(palette.muted)
                         .child(t(lang, "schedule.nightEnd")),
                 )
-                .child(Input::new(&self.night_end))
+                .child(div().px_4().pb_3().child(Input::new(&self.night_end)))
                 .child(
-                    Button::new("save-schedule")
-                        .primary()
-                        .label(t(lang, "profiles.save"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let mut config = this.state.config.clone();
-                            config.schedule.night_start =
-                                this.night_start.read(cx).value().to_string();
-                            config.schedule.night_end = this.night_end.read(cx).value().to_string();
-                            this.persist(config);
-                            cx.notify();
-                        })),
+                    div().px_4().pb_3().child(
+                        Button::new("save-schedule")
+                            .primary()
+                            .label(t(lang, "profiles.save"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let mut config = this.state.config.clone();
+                                config.schedule.night_start =
+                                    this.night_start.read(cx).value().to_string();
+                                config.schedule.night_end =
+                                    this.night_end.read(cx).value().to_string();
+                                this.persist(config);
+                                cx.notify();
+                            })),
+                    ),
                 )
-                .child(div().text_sm().text_color(text).child(
-                    match self.state.schedule_period.as_deref() {
-                        Some("night") => t(lang, "schedule.periodNight"),
-                        Some("day") => t(lang, "schedule.periodDay"),
-                        _ => t(lang, "schedule.periodOff"),
-                    },
-                ))
-        })
+                .child(hairline(palette))
+                .child(
+                    div()
+                        .px_4()
+                        .py_3()
+                        .text_sm()
+                        .text_color(palette.text)
+                        .child(match self.state.schedule_period.as_deref() {
+                            Some("night") => t(lang, "schedule.periodNight"),
+                            Some("day") => t(lang, "schedule.periodDay"),
+                            _ => t(lang, "schedule.periodOff"),
+                        }),
+                ),
+        )
     }
 
-    fn render_keys(
-        &self,
-        lang: AppLanguage,
-        card: Rgba,
-        border: Rgba,
-        muted: Rgba,
-        text: Rgba,
-    ) -> impl IntoElement {
+    fn render_keys(&self, lang: AppLanguage, palette: Palette) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(self.card(card, border, {
+            .w_full()
+            .min_w_0()
+            .child(grouped_card(
+                palette,
                 div()
-                    .child(section_title(t(lang, "shortcuts.title"), text))
+                    .p_4()
+                    .child(section_title(t(lang, "shortcuts.title"), palette.text))
                     .child(
                         div()
                             .text_sm()
-                            .text_color(muted)
+                            .text_color(palette.muted)
+                            .whitespace_normal()
                             .child(t(lang, "shortcuts.hint")),
                     )
                     .child(
@@ -1569,285 +1862,375 @@ impl ChromaApp {
                         div()
                             .text_sm()
                             .child(format!("Esc  ·  {}", t(lang, "shortcuts.discard"))),
-                    )
-            }))
+                    ),
+            ))
             .children(self.state.config.hotkeys.iter().map(|binding| {
-                self.card(card, border, {
+                grouped_card(
+                    palette,
                     div()
+                        .px_4()
+                        .py_3()
                         .flex()
+                        .flex_wrap()
                         .justify_between()
+                        .gap_2()
                         .child(binding.accelerator.clone())
-                        .child(div().text_sm().text_color(muted).child(hotkey_label(
-                            binding,
-                            lang,
-                            &self.state,
-                        )))
-                })
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.muted)
+                                .child(hotkey_label(binding, lang, &self.state)),
+                        ),
+                )
             }))
     }
 
     fn render_settings(
         &self,
         lang: AppLanguage,
-        card: Rgba,
-        border: Rgba,
-        muted: Rgba,
-        text: Rgba,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let settings = self.state.config.settings.clone();
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(self.card(card, border, {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(section_title(t(lang, "settings.appearance"), text))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                Button::new("theme-dark")
-                                    .label(t(lang, "settings.dark"))
-                                    .selected(settings.theme == AppTheme::Dark)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let mut config = this.state.config.clone();
-                                        config.settings.theme = AppTheme::Dark;
-                                        this.persist(config);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("theme-light")
-                                    .label(t(lang, "settings.light"))
-                                    .selected(settings.theme == AppTheme::Light)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let mut config = this.state.config.clone();
-                                        config.settings.theme = AppTheme::Light;
-                                        this.persist(config);
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(toggle_row(
-                        t(lang, "settings.startTitle"),
-                        t(lang, "settings.startBody"),
-                        "start-win",
-                        settings.start_with_windows,
-                        muted,
-                        cx,
-                        |this, checked| {
-                            let mut config = this.state.config.clone();
-                            config.settings.start_with_windows = checked;
-                            this.persist(config);
-                        },
-                    ))
-                    .child(toggle_row(
-                        t(lang, "settings.trayTitle"),
-                        t(lang, "settings.trayBody"),
-                        "min-tray",
-                        settings.minimize_to_tray,
-                        muted,
-                        cx,
-                        |this, checked| {
-                            let mut config = this.state.config.clone();
-                            config.settings.minimize_to_tray = checked;
-                            this.persist(config);
-                        },
-                    ))
-                    .child(toggle_row(
-                        t(lang, "settings.restoreTitle"),
-                        t(lang, "settings.restoreBody"),
-                        "restore",
-                        settings.restore_on_exit,
-                        muted,
-                        cx,
-                        |this, checked| {
-                            let mut config = this.state.config.clone();
-                            config.settings.restore_on_exit = checked;
-                            this.persist(config);
-                        },
-                    ))
-                    .child(toggle_row(
-                        t(lang, "settings.autoTitle"),
-                        t(lang, "settings.autoBody"),
-                        "auto",
-                        settings.auto_switch,
-                        muted,
-                        cx,
-                        |this, checked| {
-                            let _ = this.engine.set_auto_switch(checked);
-                            this.refresh_from_engine();
-                        },
-                    ))
-            }))
-            .child(self.card(card, border, {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(section_title(t(lang, "backup.title"), text))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(muted)
-                            .child(t(lang, "backup.body")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                Button::new("export")
-                                    .label(t(lang, "backup.export"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if let Ok(json) = export_backup(&this.engine.config()) {
-                                            if let Some(path) = rfd::FileDialog::new()
-                                                .set_file_name("chromashift-backup.json")
-                                                .save_file()
-                                            {
-                                                let _ = std::fs::write(path, json);
-                                                window.push_notification(
-                                                    t(this.lang(), "backup.exported").to_string(),
-                                                    cx,
-                                                );
-                                            }
-                                        }
-                                    })),
-                            )
-                            .child(
-                                Button::new("import")
-                                    .label(t(lang, "backup.import"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if let Some(path) = rfd::FileDialog::new().pick_file() {
-                                            match std::fs::read_to_string(path)
-                                                .ok()
-                                                .and_then(|raw| parse_backup(&raw).ok())
-                                            {
-                                                Some(config) => {
-                                                    this.persist(config);
-                                                    this.refresh_from_engine();
+            .gap_4()
+            .w_full()
+            .min_w_0()
+            .child(section_block(
+                t(lang, "section.appearance"),
+                palette,
+                grouped_card(
+                    palette,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .px_4()
+                                .py_3()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(div().text_sm().child(t(lang, "section.language")))
+                                .child(self.segmented_language(lang, palette, cx)),
+                        )
+                        .child(hairline(palette))
+                        .child(
+                            div()
+                                .px_4()
+                                .py_3()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(div().text_sm().child(t(lang, "settings.appearance")))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .p(px(2.))
+                                        .rounded_lg()
+                                        .bg(palette.card_alt)
+                                        .border_1()
+                                        .border_color(palette.border)
+                                        .child(segment_button(
+                                            "theme-dark",
+                                            t(lang, "settings.dark"),
+                                            settings.theme == AppTheme::Dark,
+                                            palette,
+                                            cx.listener(|this: &mut ChromaApp, _, _, cx| {
+                                                let mut config = this.state.config.clone();
+                                                config.settings.theme = AppTheme::Dark;
+                                                this.persist(config);
+                                                cx.notify();
+                                            }),
+                                        ))
+                                        .child(segment_button(
+                                            "theme-light",
+                                            t(lang, "settings.light"),
+                                            settings.theme == AppTheme::Light,
+                                            palette,
+                                            cx.listener(|this: &mut ChromaApp, _, _, cx| {
+                                                let mut config = this.state.config.clone();
+                                                config.settings.theme = AppTheme::Light;
+                                                this.persist(config);
+                                                cx.notify();
+                                            }),
+                                        )),
+                                ),
+                        ),
+                ),
+            ))
+            .child(section_block(
+                t(lang, "section.behavior"),
+                palette,
+                grouped_card(
+                    palette,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(toggle_row(
+                            t(lang, "settings.startTitle"),
+                            t(lang, "settings.startBody"),
+                            "start-win",
+                            settings.start_with_windows,
+                            palette,
+                            cx,
+                            |this, checked| {
+                                let mut config = this.state.config.clone();
+                                config.settings.start_with_windows = checked;
+                                this.persist(config);
+                            },
+                        ))
+                        .child(hairline(palette))
+                        .child(toggle_row(
+                            t(lang, "settings.trayTitle"),
+                            t(lang, "settings.trayBody"),
+                            "min-tray",
+                            settings.minimize_to_tray,
+                            palette,
+                            cx,
+                            |this, checked| {
+                                let mut config = this.state.config.clone();
+                                config.settings.minimize_to_tray = checked;
+                                this.persist(config);
+                            },
+                        ))
+                        .child(hairline(palette))
+                        .child(toggle_row(
+                            t(lang, "settings.restoreTitle"),
+                            t(lang, "settings.restoreBody"),
+                            "restore",
+                            settings.restore_on_exit,
+                            palette,
+                            cx,
+                            |this, checked| {
+                                let mut config = this.state.config.clone();
+                                config.settings.restore_on_exit = checked;
+                                this.persist(config);
+                            },
+                        ))
+                        .child(hairline(palette))
+                        .child(toggle_row(
+                            t(lang, "settings.autoTitle"),
+                            t(lang, "settings.autoBody"),
+                            "auto",
+                            settings.auto_switch,
+                            palette,
+                            cx,
+                            |this, checked| {
+                                let _ = this.engine.set_auto_switch(checked);
+                                this.refresh_from_engine();
+                            },
+                        )),
+                ),
+            ))
+            .child(section_block(
+                t(lang, "section.backup"),
+                palette,
+                grouped_card(
+                    palette,
+                    div()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.muted)
+                                .whitespace_normal()
+                                .child(t(lang, "backup.body")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    Button::new("export")
+                                        .label(t(lang, "backup.export"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            if let Ok(json) = export_backup(&this.engine.config()) {
+                                                if let Some(path) = rfd::FileDialog::new()
+                                                    .set_file_name("chromashift-backup.json")
+                                                    .save_file()
+                                                {
+                                                    let _ = std::fs::write(path, json);
                                                     window.push_notification(
-                                                        t(this.lang(), "backup.imported")
+                                                        t(this.lang(), "backup.exported")
                                                             .to_string(),
                                                         cx,
                                                     );
                                                 }
-                                                None => {
-                                                    window.push_notification(
-                                                        t(this.lang(), "backup.invalid")
-                                                            .to_string(),
-                                                        cx,
-                                                    );
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    Button::new("import")
+                                        .label(t(lang, "backup.import"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            if let Some(path) = rfd::FileDialog::new().pick_file() {
+                                                match std::fs::read_to_string(path)
+                                                    .ok()
+                                                    .and_then(|raw| parse_backup(&raw).ok())
+                                                {
+                                                    Some(config) => {
+                                                        this.persist(config);
+                                                        this.refresh_from_engine();
+                                                        window.push_notification(
+                                                            t(this.lang(), "backup.imported")
+                                                                .to_string(),
+                                                            cx,
+                                                        );
+                                                    }
+                                                    None => {
+                                                        window.push_notification(
+                                                            t(this.lang(), "backup.invalid")
+                                                                .to_string(),
+                                                            cx,
+                                                        );
+                                                    }
                                                 }
                                             }
-                                        }
-                                    })),
-                            ),
-                    )
-            }))
-            .child(self.card(card, border, {
-                let status = self.update.clone();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(section_title(t(lang, "updates.title"), text))
-                    .child(div().text_sm().text_color(muted).child(tf(
-                        lang,
-                        "updates.body",
-                        &[("version", APP_VERSION.into())],
-                    )))
-                    .child(
-                        Button::new("check-updates")
-                            .label(if self.checking_update {
-                                t(lang, "updates.checking")
+                                        })),
+                                ),
+                        ),
+                ),
+            ))
+            .child(section_block(
+                t(lang, "section.updates"),
+                palette,
+                grouped_card(palette, {
+                    let status = self.update.clone();
+                    div()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_sm().text_color(palette.muted).child(tf(
+                            lang,
+                            "updates.body",
+                            &[("version", APP_VERSION.into())],
+                        )))
+                        .child(
+                            Button::new("check-updates")
+                                .label(if self.checking_update {
+                                    t(lang, "updates.checking")
+                                } else {
+                                    t(lang, "updates.check")
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.check_updates(cx);
+                                })),
+                        )
+                        .when_some(status, |el, check| {
+                            if check.status == "available" {
+                                el.child(tf(
+                                    lang,
+                                    "updates.availableTitle",
+                                    &[
+                                        (
+                                            "version",
+                                            check.latest_version.clone().unwrap_or_default(),
+                                        ),
+                                        ("current", APP_VERSION.into()),
+                                    ],
+                                ))
+                                .child(
+                                    Button::new("download-update")
+                                        .primary()
+                                        .label(t(lang, "updates.download"))
+                                        .on_click({
+                                            let url = check
+                                                .download_url
+                                                .clone()
+                                                .or(check.release_url.clone());
+                                            move |_, _, _| {
+                                                if let Some(url) = url.as_deref() {
+                                                    let _ = open_external_url(url);
+                                                }
+                                            }
+                                        }),
+                                )
+                            } else if check.status == "current" {
+                                el.child(tf(
+                                    lang,
+                                    "updates.upToDate",
+                                    &[("version", APP_VERSION.into())],
+                                ))
                             } else {
-                                t(lang, "updates.check")
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.check_updates(cx);
-                            })),
-                    )
-                    .when_some(status, |el, check| {
-                        if check.status == "available" {
-                            el.child(tf(
-                                lang,
-                                "updates.availableTitle",
-                                &[
-                                    ("version", check.latest_version.clone().unwrap_or_default()),
-                                    ("current", APP_VERSION.into()),
-                                ],
-                            ))
-                            .child(
-                                Button::new("download-update")
-                                    .primary()
-                                    .label(t(lang, "updates.download"))
-                                    .on_click({
-                                        let url = check
-                                            .download_url
-                                            .clone()
-                                            .or(check.release_url.clone());
-                                        move |_, _, _| {
-                                            if let Some(url) = url.as_deref() {
-                                                let _ = open_external_url(url);
-                                            }
-                                        }
-                                    }),
-                            )
-                        } else if check.status == "current" {
-                            el.child(tf(
-                                lang,
-                                "updates.upToDate",
-                                &[("version", APP_VERSION.into())],
-                            ))
-                        } else {
-                            el.child(t(lang, "updates.unavailable"))
-                        }
-                    })
-            }))
-            .child(self.card(card, border, {
-                div()
-                    .child(section_title(t(lang, "backend.title"), text))
-                    .child(div().text_sm().child(format!(
-                        "{}: {}",
-                        t(lang, "backend.platform"),
-                        self.state.backend.platform
-                    )))
-                    .child(div().text_sm().child(format!(
-                        "{}: {}",
-                        t(lang, "backend.gamma"),
-                        if self.state.backend.gamma_available {
-                            t(lang, "backend.ready")
-                        } else {
-                            t(lang, "backend.unavailable")
-                        }
-                    )))
-            }))
-    }
-
-    fn card(&self, card: Rgba, border: Rgba, child: impl IntoElement) -> impl IntoElement {
-        div()
-            .p_4()
-            .rounded_lg()
-            .bg(card)
-            .border_1()
-            .border_color(border)
-            .child(child)
+                                el.child(t(lang, "updates.unavailable"))
+                            }
+                        })
+                }),
+            ))
+            .child(section_block(
+                t(lang, "section.system"),
+                palette,
+                grouped_card(
+                    palette,
+                    div()
+                        .p_4()
+                        .child(div().text_sm().child(format!(
+                            "{}: {}",
+                            t(lang, "backend.platform"),
+                            self.state.backend.platform
+                        )))
+                        .child(div().text_sm().child(format!(
+                            "{}: {}",
+                            t(lang, "backend.gamma"),
+                            if self.state.backend.gamma_available {
+                                t(lang, "backend.ready")
+                            } else {
+                                t(lang, "backend.unavailable")
+                            }
+                        ))),
+                ),
+            ))
     }
 }
 
-#[derive(Clone, Copy)]
-struct Palette {
-    sidebar: Rgba,
-    border: Rgba,
-    muted: Rgba,
-    text: Rgba,
-    accent: Rgba,
+fn grouped_card(palette: Palette, child: impl IntoElement) -> impl IntoElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .rounded_xl()
+        .bg(palette.card)
+        .border_1()
+        .border_color(palette.border)
+        .overflow_hidden()
+        .child(child)
+}
+
+fn section_block(
+    label: impl Into<SharedString>,
+    palette: Palette,
+    child: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .w_full()
+        .min_w_0()
+        .child(
+            div()
+                .px_1()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.muted)
+                .child(label.into().to_uppercase()),
+        )
+        .child(child)
+}
+
+fn hairline(palette: Palette) -> impl IntoElement {
+    div().mx_4().h(px(1.)).bg(palette.hairline)
 }
 
 fn section_title(label: impl Into<SharedString>, text: Rgba) -> impl IntoElement {
@@ -1862,21 +2245,46 @@ fn slider_row(
     label: impl Into<SharedString>,
     value: String,
     state: &Entity<SliderState>,
-    muted: Rgba,
-    text: Rgba,
+    palette: Palette,
+    _bipolar: bool,
 ) -> impl IntoElement {
     div()
+        .px_4()
+        .py_3()
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_2()
+        .min_w_0()
+        .w_full()
         .child(
             div()
                 .flex()
                 .justify_between()
-                .child(div().text_sm().text_color(text).child(label.into()))
-                .child(div().text_sm().text_color(muted).child(value)),
+                .items_center()
+                .gap_3()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(palette.text)
+                        .min_w_0()
+                        .child(label.into()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.muted)
+                        .flex_shrink_0()
+                        .child(value),
+                ),
         )
-        .child(Slider::new(state))
+        .child(
+            Slider::new(state)
+                .w_full()
+                .bg(palette.fill)
+                .text_color(palette.thumb),
+        )
 }
 
 fn toggle_row(
@@ -1884,19 +2292,30 @@ fn toggle_row(
     body: impl Into<SharedString>,
     id: &'static str,
     checked: bool,
-    muted: Rgba,
+    palette: Palette,
     cx: &mut Context<ChromaApp>,
     on_change: impl Fn(&mut ChromaApp, bool) + 'static,
 ) -> impl IntoElement {
     div()
+        .px_4()
+        .py_3()
         .flex()
         .justify_between()
         .items_center()
         .gap_3()
+        .min_w_0()
         .child(
             div()
+                .min_w_0()
+                .flex_1()
                 .child(div().text_sm().child(title.into()))
-                .child(div().text_xs().text_color(muted).child(body.into())),
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.muted)
+                        .whitespace_normal()
+                        .child(body.into()),
+                ),
         )
         .child(Switch::new(id).checked(checked).on_change(cx.listener(
             move |this, value, _, cx| {
@@ -1904,6 +2323,39 @@ fn toggle_row(
                 cx.notify();
             },
         )))
+}
+
+fn segment_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    palette: Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(if selected {
+            palette.card
+        } else {
+            rgba(0x00000000)
+        })
+        .text_color(if selected {
+            palette.text
+        } else {
+            palette.muted
+        })
+        .text_sm()
+        .font_weight(if selected {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .child(label.into())
+        .on_click(on_click)
 }
 
 fn active_label(state: &RuntimeState, lang: AppLanguage) -> String {
