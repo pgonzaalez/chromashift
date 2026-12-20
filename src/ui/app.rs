@@ -28,7 +28,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 pub fn run() {
-    if !claim_single_instance() {
+    if !chromashift::instance::claim_single_instance() {
         chromashift::crashlog::log_fatal(
             "another ChromaShift instance is already running; exiting",
         );
@@ -72,46 +72,6 @@ fn env_pixels(name: &str) -> Option<Pixels> {
         .and_then(|raw| raw.parse::<f32>().ok())
         .filter(|value| *value >= 320.0)
         .map(px)
-}
-
-fn claim_single_instance() -> bool {
-    let dir = chromashift::paths::default_config_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("chromashift.lock");
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
-        Ok(mut file) => {
-            use std::io::Write;
-            let _ = write!(file, "{}", std::process::id());
-            true
-        }
-        Err(_) => {
-            // Stale lock from a previous crash: replace it if the pid is gone.
-            if let Ok(raw) = std::fs::read_to_string(&path) {
-                if let Ok(pid) = raw.trim().parse::<u32>() {
-                    if pid_alive(pid) {
-                        return false;
-                    }
-                }
-            }
-            let _ = std::fs::write(&path, std::process::id().to_string());
-            true
-        }
-    }
-}
-
-fn pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        std::path::Path::new(&format!(r"\\.\pipe\")).exists() && pid > 0
-    }
-    #[cfg(not(windows))]
-    {
-        std::path::Path::new(&format!("/proc/{pid}")).exists()
-    }
 }
 
 struct SliderBank {

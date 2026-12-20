@@ -7,6 +7,7 @@ pub mod displays;
 pub mod engine;
 pub mod hotkeys;
 pub mod i18n;
+pub mod instance;
 pub mod lut;
 pub mod matching;
 pub mod models;

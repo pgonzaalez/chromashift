@@ -55,64 +55,11 @@ jobs:
         with:
           toolchain: 1.100.1
 
+      - name: Unit tests
+        run: cargo test --lib
+
       - name: Build Windows release binary
         run: cargo build --release
-
-      - name: Probe Windows launch, leftover lock, and PE stack
-        shell: pwsh
-        run: |
-          $exe = (Resolve-Path "target\release\chromashift.exe").Path
-          $bytes = [System.IO.File]::ReadAllBytes($exe)
-          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
-          $stackReserve = [BitConverter]::ToUInt64($bytes, $pe + 24 + 72)
-          Write-Host "PE SizeOfStackReserve=$stackReserve"
-          Write-Host "pipe root Test-Path=$([bool](Test-Path '\\.\pipe\'))"
-          Write-Host "pipe root Directory.Exists=$([System.IO.Directory]::Exists('\\.\pipe\'))"
-
-          function Invoke-LaunchProbe([string]$label, [string]$appData) {
-            $env:APPDATA = $appData
-            New-Item -ItemType Directory -Force -Path $appData | Out-Null
-            $crash = Join-Path $env:LOCALAPPDATA "ChromaShift\crash.log"
-            if (Test-Path $crash) { Remove-Item $crash -Force }
-            $proc = Start-Process -FilePath $exe -PassThru -WorkingDirectory (Split-Path $exe)
-            Start-Sleep -Seconds 8
-            $proc.Refresh()
-            $exited = $proc.HasExited
-            $code = if ($exited) { $proc.ExitCode } else { "running" }
-            Write-Host "$label exited=$exited code=$code"
-            if (Test-Path $crash) {
-              Write-Host "$label crash.log:"
-              Get-Content $crash | ForEach-Object { Write-Host $_ }
-            } else {
-              Write-Host "$label crash.log: <missing>"
-            }
-            $lock = Join-Path $appData "com.chromashift.app\chromashift.lock"
-            if (Test-Path $lock) {
-              Write-Host "$label lock=$([System.IO.File]::ReadAllText($lock))"
-            } else {
-              Write-Host "$label lock=<missing>"
-            }
-            if (-not $exited) {
-              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-              Start-Sleep -Seconds 1
-            }
-            return @{ Exited = $exited; Code = $code }
-          }
-
-          $cleanRoot = Join-Path $env:RUNNER_TEMP "chromashift-clean"
-          if (Test-Path $cleanRoot) { Remove-Item $cleanRoot -Recurse -Force }
-          $clean = Invoke-LaunchProbe "clean-launch" $cleanRoot
-          if ($clean.Exited) {
-            throw "chromashift.exe exited during a clean Windows launch (code $($clean.Code))"
-          }
-
-          $staleRoot = Join-Path $env:RUNNER_TEMP "chromashift-stale"
-          if (Test-Path $staleRoot) { Remove-Item $staleRoot -Recurse -Force }
-          $cfg = Join-Path $staleRoot "com.chromashift.app"
-          New-Item -ItemType Directory -Force -Path $cfg | Out-Null
-          Set-Content -Path (Join-Path $cfg "chromashift.lock") -Value "999999" -NoNewline
-          $stale = Invoke-LaunchProbe "stale-lock-launch" $staleRoot
-          Write-Host "stale-lock probe finished exited=$($stale.Exited) code=$($stale.Code)"
 
       - name: Install NSIS
         shell: pwsh
