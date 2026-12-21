@@ -1,5 +1,9 @@
 # ChromaShift
 
+<p align="center">
+  <img alt="ChromaShift logo" src="assets/icon.png" width="128" height="128">
+</p>
+
 <p>
   <a href="https://github.com/pgonzaalez/chromashift/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/pgonzaalez/chromashift?label=release"></a>
   <a href="https://github.com/pgonzaalez/chromashift/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/pgonzaalez/chromashift/ci.yml?branch=main&label=CI"></a>

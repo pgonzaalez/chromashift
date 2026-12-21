@@ -95,7 +95,7 @@ fn build_tray(engine: &Engine) -> Result<TrayIcon, String> {
 }
 
 fn load_icon() -> Result<Icon, String> {
-    let bytes = include_bytes!("../assets/32x32.png");
+    let bytes = include_bytes!("../assets/128x128.png");
     let image = image::load_from_memory(bytes)
         .map_err(|err| err.to_string())?
         .into_rgba8();

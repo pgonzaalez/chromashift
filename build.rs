@@ -1,5 +1,9 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=assets/icon.png");
+    println!("cargo:rerun-if-changed=assets/32x32.png");
+    println!("cargo:rerun-if-changed=assets/128x128.png");
+    println!("cargo:rerun-if-changed=assets/256x256.png");
     println!("cargo:rerun-if-changed=Cargo.toml");
 
     #[cfg(windows)]
