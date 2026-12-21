@@ -253,7 +253,7 @@ fn default_minimize_to_tray() -> bool {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            auto_switch: true,
+            auto_switch: false,
             start_with_windows: false,
             restore_on_exit: true,
             minimize_to_tray: true,
@@ -405,7 +405,7 @@ impl Default for AppConfig {
                 HotkeyBinding {
                     id: "hk-toggle-auto".into(),
                     accelerator: "Ctrl+Alt+P".into(),
-                    action: HotkeyAction::ToggleAutoSwitch,
+                    action: HotkeyAction::ToggleBypass,
                 },
             ],
             settings: Settings::default(),
@@ -483,6 +483,12 @@ impl AppConfig {
             }
         });
         self.settings.target_display_id = self.settings.target_display_id.trim().to_string();
+        self.settings.auto_switch = false;
+        for binding in &mut self.hotkeys {
+            if binding.action == HotkeyAction::ToggleAutoSwitch {
+                binding.action = HotkeyAction::ToggleBypass;
+            }
+        }
         for assignment in &mut self.monitor_assignments {
             assignment.display_id = assignment.display_id.trim().to_string();
             assignment.adjustments = assignment.adjustments.clone().clamped();

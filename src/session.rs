@@ -5,7 +5,6 @@ use crate::safety::{is_extreme_adjustments, SAFETY_COUNTDOWN_SECONDS};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Color,
-    PerApp,
     Profiles,
     Keys,
     Settings,
@@ -213,7 +212,7 @@ mod tests {
             active_profile_id: "default".into(),
             active_rule_id: None,
             active_source: crate::models::ActiveColorSource::Desktop,
-            auto_switch: true,
+            auto_switch: false,
             foreground: None,
             backend: BackendStatus {
                 platform: "linux".into(),

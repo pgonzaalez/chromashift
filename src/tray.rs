@@ -9,7 +9,6 @@ pub enum TrayCommand {
     Quit,
     Reset,
     ResetAll,
-    ToggleAuto,
     ToggleBypass,
     ApplyProfile(String),
 }
@@ -41,10 +40,8 @@ impl TrayService {
             let label = active_tray_label(&state, &copy);
             let auto = if state.bypass {
                 copy.bypassed
-            } else if state.auto_switch {
-                copy.auto_on
             } else {
-                copy.auto_paused
+                copy.desktop
             };
             let _ = icon.set_tooltip(Some(format!("ChromaShift — {label} ({auto})")));
         }
@@ -78,7 +75,6 @@ fn command_from_id(id: &str) -> Option<TrayCommand> {
         "open" => Some(TrayCommand::Show),
         "reset" => Some(TrayCommand::Reset),
         "reset-all" => Some(TrayCommand::ResetAll),
-        "toggle-auto" => Some(TrayCommand::ToggleAuto),
         "toggle-bypass" => Some(TrayCommand::ToggleBypass),
         "quit" => Some(TrayCommand::Quit),
         other if other.starts_with("profile:") => Some(TrayCommand::ApplyProfile(
@@ -131,14 +127,6 @@ fn build_menu(state: &RuntimeState) -> Result<Menu, String> {
     }
     menu.append(&profiles).map_err(|err| err.to_string())?;
     menu.append(&CheckMenuItem::with_id(
-        "toggle-auto",
-        copy.auto_switch,
-        true,
-        state.auto_switch,
-        None,
-    ))
-    .map_err(|err| err.to_string())?;
-    menu.append(&CheckMenuItem::with_id(
         "toggle-bypass",
         copy.bypass,
         true,
@@ -161,14 +149,11 @@ fn build_menu(state: &RuntimeState) -> Result<Menu, String> {
 
 struct TrayCopy {
     switch_profile: &'static str,
-    auto_switch: &'static str,
     bypass: &'static str,
     reset: &'static str,
     reset_all: &'static str,
     open: &'static str,
     quit: &'static str,
-    auto_on: &'static str,
-    auto_paused: &'static str,
     bypassed: &'static str,
     custom: &'static str,
     desktop: &'static str,
@@ -178,28 +163,22 @@ fn tray_copy(language: AppLanguage) -> TrayCopy {
     match language {
         AppLanguage::En => TrayCopy {
             switch_profile: "Switch profile",
-            auto_switch: "Automatic per-app switching",
             bypass: "Pause / resume filter (Bypass)",
             reset: "Desktop color",
             reset_all: "Reset all displays",
             open: "Open ChromaShift",
             quit: "Quit",
-            auto_on: "auto on",
-            auto_paused: "auto paused",
             bypassed: "filter paused",
             custom: "Custom",
             desktop: "Desktop",
         },
         AppLanguage::Es => TrayCopy {
             switch_profile: "Cambiar perfil",
-            auto_switch: "Cambio automático por app",
             bypass: "Pausar / Reanudar filtro (Bypass)",
             reset: "Color de escritorio",
             reset_all: "Restablecer pantallas a neutro",
             open: "Abrir ChromaShift",
             quit: "Salir",
-            auto_on: "automático",
-            auto_paused: "en pausa",
             bypassed: "filtro en pausa",
             custom: "Personalizado",
             desktop: "Escritorio",

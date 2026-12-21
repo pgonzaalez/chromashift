@@ -5,10 +5,8 @@ use chromashift::backup::{export_backup, parse_backup};
 use chromashift::engine::Engine;
 use chromashift::hotkeys::{format_accelerator, keycap_labels, HotkeyService};
 use chromashift::i18n::{localized_profile_name, t, tf};
-use chromashift::matching::{executable_name, open_apps_for_picker};
 use chromashift::models::{
-    AppColorMode, AppConfig, AppLanguage, AppRule, AppTheme, ColorAdjustments, HotkeyAction,
-    HotkeyBinding, ProcessInfo, RuntimeState,
+    AppConfig, AppLanguage, AppTheme, ColorAdjustments, HotkeyAction, HotkeyBinding, RuntimeState,
 };
 use chromashift::paths::APP_VERSION;
 use chromashift::profiles::{
@@ -21,7 +19,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Input, InputState},
     slider::{Slider, SliderEvent, SliderState},
-    switch::Switch,
     Disableable, Sizable, WindowExt,
 };
 use gpui_kit::prelude::FluentBuilder;
@@ -62,7 +59,10 @@ pub fn run() {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| cx.new(|cx| ChromaApp::new(window, cx)),
+                |window, cx| {
+                    let view = cx.new(|cx| ChromaApp::new(window, cx));
+                    cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
+                },
             )
             .detach_and_log_err(cx);
         });
@@ -96,9 +96,7 @@ pub struct ChromaApp {
     state: RuntimeState,
     sliders: SliderBank,
     profile_name: Entity<InputState>,
-    app_exe: Entity<InputState>,
     hotkeys: HotkeyService,
-    open_apps: Vec<ProcessInfo>,
     recording_hotkey: Option<String>,
     focus_handle: FocusHandle,
     tray: TrayService,
@@ -137,7 +135,6 @@ impl ChromaApp {
         }
         let sliders = SliderBank::from_adjustments(&session.draft, cx);
         let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre"));
-        let app_exe = cx.new(|cx| InputState::new(window, cx).placeholder("app.exe"));
         let mut hotkeys = HotkeyService::new();
         let _ = hotkeys.sync(&state.config.hotkeys);
         let tray = TrayService::new(&engine);
@@ -165,9 +162,7 @@ impl ChromaApp {
             state,
             sliders,
             profile_name,
-            app_exe,
             hotkeys,
-            open_apps: Vec::new(),
             recording_hotkey: None,
             focus_handle: cx.focus_handle(),
             tray,
@@ -184,7 +179,6 @@ impl ChromaApp {
         };
         app.bind_sliders(window, cx);
         app.start_background(cx);
-        app.refresh_open_apps();
         window.focus(&app.focus_handle, cx);
         app
     }
@@ -280,9 +274,6 @@ impl ChromaApp {
             }
             TrayCommand::ResetAll => {
                 let _ = self.engine.reset_all_displays();
-            }
-            TrayCommand::ToggleAuto => {
-                let _ = self.engine.toggle_auto_switch();
             }
             TrayCommand::ToggleBypass => {
                 let _ = self.engine.toggle_bypass();
@@ -400,12 +391,32 @@ impl ChromaApp {
         set_slider(&self.sliders.gamma_b, draft.gamma_b * 100.0, window, cx);
     }
 
-    fn persist(&mut self, config: AppConfig) {
+    fn update_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        mutate: impl FnOnce(&mut chromashift::models::Settings),
+    ) {
+        let mut config = self.state.config.clone();
+        mutate(&mut config.settings);
+        if self.persist(config) {
+            self.sync_theme(cx);
+        } else {
+            window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
+        }
+        cx.notify();
+    }
+
+    fn persist(&mut self, config: AppConfig) -> bool {
         let start = config.settings.start_with_windows;
-        if let Ok(state) = self.engine.save_config(config) {
-            let _ = apply_autostart(start);
-            let _ = self.hotkeys.sync(&state.config.hotkeys);
-            self.state = state;
+        match self.engine.save_config(config) {
+            Ok(state) => {
+                let _ = apply_autostart(start);
+                let _ = self.hotkeys.sync(&state.config.hotkeys);
+                self.state = state;
+                true
+            }
+            Err(_) => false,
         }
     }
 
@@ -593,7 +604,6 @@ fn env_view() -> Option<View> {
         .as_str()
     {
         "color" => Some(View::Color),
-        "per-app" | "perapp" => Some(View::PerApp),
         "profiles" => Some(View::Profiles),
         "keys" | "hotkeys" => Some(View::Keys),
         "settings" => Some(View::Settings),
@@ -656,9 +666,6 @@ impl Render for ChromaApp {
                                 View::Color => self
                                     .render_color(lang, palette, stacked, cx)
                                     .into_any_element(),
-                                View::PerApp => {
-                                    self.render_per_app(lang, palette, cx).into_any_element()
-                                }
                                 View::Profiles => {
                                     self.render_profiles(lang, palette, cx).into_any_element()
                                 }
@@ -726,7 +733,6 @@ impl ChromaApp {
         let nav = [
             (View::Color, "nav.color"),
             (View::Profiles, "nav.profiles"),
-            (View::PerApp, "nav.perApp"),
             (View::Keys, "nav.hotkeys"),
             (View::Settings, "nav.settings"),
         ];
@@ -814,9 +820,6 @@ impl ChromaApp {
                             .child(t(lang, key).to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.view = view;
-                                if view == View::PerApp {
-                                    this.refresh_open_apps();
-                                }
                                 if view != View::Keys {
                                     this.recording_hotkey = None;
                                 }
@@ -853,15 +856,15 @@ impl ChromaApp {
                             } else {
                                 t(lang, "settings.dark")
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let mut config = this.state.config.clone();
-                                config.settings.theme = if this.dark() {
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let next = if this.dark() {
                                     AppTheme::Light
                                 } else {
                                     AppTheme::Dark
                                 };
-                                this.persist(config);
-                                cx.notify();
+                                this.update_settings(window, cx, |settings| {
+                                    settings.theme = next;
+                                });
                             })),
                     )
                     .child(self.segmented_language(lang, palette, cx)),
@@ -880,11 +883,10 @@ impl ChromaApp {
                 "ES",
                 lang == AppLanguage::Es,
                 palette,
-                cx.listener(|this: &mut ChromaApp, _, _, cx| {
-                    let mut config = this.state.config.clone();
-                    config.settings.language = AppLanguage::Es;
-                    this.persist(config);
-                    cx.notify();
+                cx.listener(|this: &mut ChromaApp, _, window, cx| {
+                    this.update_settings(window, cx, |settings| {
+                        settings.language = AppLanguage::Es;
+                    });
                 }),
             ))
             .child(segment_button(
@@ -892,11 +894,10 @@ impl ChromaApp {
                 "EN",
                 lang == AppLanguage::En,
                 palette,
-                cx.listener(|this: &mut ChromaApp, _, _, cx| {
-                    let mut config = this.state.config.clone();
-                    config.settings.language = AppLanguage::En;
-                    this.persist(config);
-                    cx.notify();
+                cx.listener(|this: &mut ChromaApp, _, window, cx| {
+                    this.update_settings(window, cx, |settings| {
+                        settings.language = AppLanguage::En;
+                    });
                 }),
             ))
     }
@@ -1333,17 +1334,18 @@ impl ChromaApp {
                         .gap_3()
                         .min_w_0()
                         .child(div().text_sm().min_w_0().child(t(lang, "color.perChannel")))
-                        .child(
-                            Switch::new("per-channel")
-                                .checked(draft.per_channel_gamma)
-                                .on_change(cx.listener(|this, checked, window, cx| {
-                                    let mut next = this.session.draft.clone();
-                                    next.per_channel_gamma = *checked;
-                                    this.session.set_draft(next);
-                                    this.preview_now(window, cx);
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(pill_toggle(
+                            "per-channel",
+                            draft.per_channel_gamma,
+                            palette,
+                            cx.listener(|this, _, window, cx| {
+                                let mut next = this.session.draft.clone();
+                                next.per_channel_gamma = !next.per_channel_gamma;
+                                this.session.set_draft(next);
+                                this.preview_now(window, cx);
+                                cx.notify();
+                            }),
+                        )),
                 )
                 .when(draft.per_channel_gamma, |el| {
                     el.child(hairline(palette))
@@ -1736,233 +1738,6 @@ impl ChromaApp {
             }))
     }
 
-    fn refresh_open_apps(&mut self) {
-        self.open_apps = open_apps_for_picker(self.engine.list_processes());
-    }
-
-    fn add_app_rule(&mut self, executable: String, label: String, cx: &mut Context<Self>) {
-        let executable = executable.trim().to_string();
-        if executable.is_empty() {
-            return;
-        }
-        let already = self
-            .state
-            .config
-            .app_rules
-            .iter()
-            .any(|rule| executable_name(&rule.executable) == executable_name(&executable));
-        if already {
-            return;
-        }
-        let mut config = self.state.config.clone();
-        config.app_rules.push(AppRule {
-            id: format!("rule-{}", uuid::Uuid::new_v4()),
-            executable,
-            label,
-            enabled: true,
-            color_mode: AppColorMode::Custom,
-            profile_id: String::new(),
-            adjustments: self.session.draft.clone(),
-        });
-        self.persist(config);
-        cx.notify();
-    }
-
-    fn render_per_app(
-        &self,
-        lang: AppLanguage,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let added: Vec<String> = self
-            .state
-            .config
-            .app_rules
-            .iter()
-            .map(|rule| executable_name(&rule.executable))
-            .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .w_full()
-            .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(section_title(t(lang, "perApp.openTitle"), palette.text))
-                    .child(
-                        Button::new("refresh-apps")
-                            .h(px(34.))
-                            .label(t(lang, "perApp.refresh"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh_open_apps();
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(if self.open_apps.is_empty() {
-                grouped_card(
-                    palette,
-                    div()
-                        .p_4()
-                        .text_sm()
-                        .text_color(palette.muted)
-                        .child(t(lang, "perApp.openEmpty")),
-                )
-                .into_any_element()
-            } else {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(self.open_apps.iter().map(|app| {
-                        let exe = if app.name.trim().is_empty() {
-                            executable_name(&app.path)
-                        } else {
-                            app.name.clone()
-                        };
-                        let added_already = added.iter().any(|name| name == &executable_name(&exe));
-                        let title = if app.title.trim().is_empty() {
-                            exe.clone()
-                        } else {
-                            app.title.clone()
-                        };
-                        grouped_card(
-                            palette,
-                            div()
-                                .px_4()
-                                .py_3()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .child(title),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(palette.muted)
-                                                .child(exe.clone()),
-                                        ),
-                                )
-                                .child(if added_already {
-                                    div()
-                                        .h(px(28.))
-                                        .px_3()
-                                        .rounded_full()
-                                        .flex()
-                                        .items_center()
-                                        .bg(palette.accent)
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(0xFFFFFF))
-                                        .child(t(lang, "perApp.added"))
-                                        .into_any_element()
-                                } else {
-                                    Button::new(SharedString::from(format!("add-open-{exe}")))
-                                        .primary()
-                                        .h(px(34.))
-                                        .label(t(lang, "perApp.addShort"))
-                                        .on_click(cx.listener({
-                                            let exe = exe.clone();
-                                            let title = app.title.clone();
-                                            move |this, _, _, cx| {
-                                                this.add_app_rule(exe.clone(), title.clone(), cx);
-                                            }
-                                        }))
-                                        .into_any_element()
-                                }),
-                        )
-                    }))
-                    .into_any_element()
-            })
-            .child(section_title(t(lang, "perApp.manualTitle"), palette.text))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(Input::new(&self.app_exe).w(px(280.)).max_w_full())
-                    .child(
-                        Button::new("add-app")
-                            .primary()
-                            .label(t(lang, "perApp.add"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let exe = this.app_exe.read(cx).value().to_string();
-                                this.add_app_rule(exe, String::new(), cx);
-                            })),
-                    ),
-            )
-            .when(self.state.config.app_rules.is_empty(), |el| {
-                el.child(grouped_card(
-                    palette,
-                    div()
-                        .p_4()
-                        .child(section_title(t(lang, "perApp.emptyTitle"), palette.text))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(palette.muted)
-                                .whitespace_normal()
-                                .child(t(lang, "perApp.emptyBody")),
-                        ),
-                ))
-            })
-            .children(self.state.config.app_rules.iter().map(|rule| {
-                let id = rule.id.clone();
-                grouped_card(
-                    palette,
-                    div()
-                        .px_4()
-                        .py_3()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div().min_w_0().child(rule.executable.clone()).child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.muted)
-                                    .child(if rule.enabled {
-                                        t(lang, "perApp.enabled")
-                                    } else {
-                                        t(lang, "perApp.disabled")
-                                    }),
-                            ),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("del-rule-{id}")))
-                                .small()
-                                .label(t(lang, "perApp.delete"))
-                                .on_click(cx.listener({
-                                    let id = id.clone();
-                                    move |this, _, _, cx| {
-                                        let mut config = this.state.config.clone();
-                                        config.app_rules.retain(|rule| rule.id != id);
-                                        this.persist(config);
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
-                )
-            }))
-    }
-
     fn capture_hotkey(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let Some(binding_id) = self.recording_hotkey.clone() else {
             return;
@@ -2308,11 +2083,10 @@ impl ChromaApp {
                                             t(lang, "settings.dark"),
                                             settings.theme == AppTheme::Dark,
                                             palette,
-                                            cx.listener(|this: &mut ChromaApp, _, _, cx| {
-                                                let mut config = this.state.config.clone();
-                                                config.settings.theme = AppTheme::Dark;
-                                                this.persist(config);
-                                                cx.notify();
+                                            cx.listener(|this: &mut ChromaApp, _, window, cx| {
+                                                this.update_settings(window, cx, |settings| {
+                                                    settings.theme = AppTheme::Dark;
+                                                });
                                             }),
                                         ))
                                         .child(segment_button(
@@ -2320,11 +2094,10 @@ impl ChromaApp {
                                             t(lang, "settings.light"),
                                             settings.theme == AppTheme::Light,
                                             palette,
-                                            cx.listener(|this: &mut ChromaApp, _, _, cx| {
-                                                let mut config = this.state.config.clone();
-                                                config.settings.theme = AppTheme::Light;
-                                                this.persist(config);
-                                                cx.notify();
+                                            cx.listener(|this: &mut ChromaApp, _, window, cx| {
+                                                this.update_settings(window, cx, |settings| {
+                                                    settings.theme = AppTheme::Light;
+                                                });
                                             }),
                                         )),
                                 ),
@@ -2346,10 +2119,10 @@ impl ChromaApp {
                             settings.start_with_windows,
                             palette,
                             cx,
-                            |this, checked| {
-                                let mut config = this.state.config.clone();
-                                config.settings.start_with_windows = checked;
-                                this.persist(config);
+                            |this, checked, window, cx| {
+                                this.update_settings(window, cx, |settings| {
+                                    settings.start_with_windows = checked;
+                                });
                             },
                         ))
                         .child(hairline(palette))
@@ -2360,10 +2133,10 @@ impl ChromaApp {
                             settings.minimize_to_tray,
                             palette,
                             cx,
-                            |this, checked| {
-                                let mut config = this.state.config.clone();
-                                config.settings.minimize_to_tray = checked;
-                                this.persist(config);
+                            |this, checked, window, cx| {
+                                this.update_settings(window, cx, |settings| {
+                                    settings.minimize_to_tray = checked;
+                                });
                             },
                         ))
                         .child(hairline(palette))
@@ -2374,25 +2147,62 @@ impl ChromaApp {
                             settings.restore_on_exit,
                             palette,
                             cx,
-                            |this, checked| {
-                                let mut config = this.state.config.clone();
-                                config.settings.restore_on_exit = checked;
-                                this.persist(config);
-                            },
-                        ))
-                        .child(hairline(palette))
-                        .child(toggle_row(
-                            t(lang, "settings.autoTitle"),
-                            t(lang, "settings.autoBody"),
-                            "auto",
-                            settings.auto_switch,
-                            palette,
-                            cx,
-                            |this, checked| {
-                                let _ = this.engine.set_auto_switch(checked);
-                                this.refresh_from_engine();
+                            |this, checked, window, cx| {
+                                this.update_settings(window, cx, |settings| {
+                                    settings.restore_on_exit = checked;
+                                });
                             },
                         )),
+                ),
+            ))
+            .child(section_block(
+                t(lang, "settings.resetTitle"),
+                palette,
+                grouped_card(
+                    palette,
+                    div()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.muted)
+                                .whitespace_normal()
+                                .child(t(lang, "settings.resetBody")),
+                        )
+                        .child(
+                            Button::new("reset-settings")
+                                .label(t(lang, "settings.reset"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let mut config = this.state.config.clone();
+                                    let language_defaults =
+                                        chromashift::models::Settings::default();
+                                    config.settings.language = language_defaults.language;
+                                    config.settings.theme = language_defaults.theme;
+                                    config.settings.start_with_windows =
+                                        language_defaults.start_with_windows;
+                                    config.settings.minimize_to_tray =
+                                        language_defaults.minimize_to_tray;
+                                    config.settings.restore_on_exit =
+                                        language_defaults.restore_on_exit;
+                                    config.settings.auto_switch = false;
+                                    if this.persist(config) {
+                                        this.sync_theme(cx);
+                                        window.push_notification(
+                                            t(this.lang(), "toast.settingsReset").to_string(),
+                                            cx,
+                                        );
+                                    } else {
+                                        window.push_notification(
+                                            t(this.lang(), "toast.error").to_string(),
+                                            cx,
+                                        );
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
                 ),
             ))
             .child(section_block(
@@ -2446,13 +2256,22 @@ impl ChromaApp {
                                                     .and_then(|raw| parse_backup(&raw).ok())
                                                 {
                                                     Some(config) => {
-                                                        this.persist(config);
-                                                        this.refresh_from_engine();
-                                                        window.push_notification(
-                                                            t(this.lang(), "backup.imported")
-                                                                .to_string(),
-                                                            cx,
-                                                        );
+                                                        if this.persist(config) {
+                                                            this.refresh_from_engine();
+                                                            this.sync_theme(cx);
+                                                            window.push_notification(
+                                                                t(this.lang(), "backup.imported")
+                                                                    .to_string(),
+                                                                cx,
+                                                            );
+                                                        } else {
+                                                            window.push_notification(
+                                                                t(this.lang(), "toast.error")
+                                                                    .to_string(),
+                                                                cx,
+                                                            );
+                                                        }
+                                                        cx.notify();
                                                     }
                                                     None => {
                                                         window.push_notification(
@@ -2490,8 +2309,38 @@ impl ChromaApp {
                                 } else {
                                     t(lang, "updates.check")
                                 })
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.check_updates(cx);
+                                    let lang = this.lang();
+                                    let message = match this
+                                        .update
+                                        .as_ref()
+                                        .map(|check| check.status.as_str())
+                                    {
+                                        Some("available") => tf(
+                                            lang,
+                                            "updates.availableTitle",
+                                            &[
+                                                (
+                                                    "version",
+                                                    this.update
+                                                        .as_ref()
+                                                        .and_then(|check| {
+                                                            check.latest_version.clone()
+                                                        })
+                                                        .unwrap_or_default(),
+                                                ),
+                                                ("current", APP_VERSION.into()),
+                                            ],
+                                        ),
+                                        Some("current") => tf(
+                                            lang,
+                                            "updates.upToDate",
+                                            &[("version", APP_VERSION.into())],
+                                        ),
+                                        _ => t(lang, "updates.unavailable").to_string(),
+                                    };
+                                    window.push_notification(message, cx);
                                 })),
                         )
                         .when_some(status, |el, check| {
@@ -2687,7 +2536,7 @@ fn toggle_row(
     checked: bool,
     palette: Palette,
     cx: &mut Context<ChromaApp>,
-    on_change: impl Fn(&mut ChromaApp, bool) + 'static,
+    on_change: impl Fn(&mut ChromaApp, bool, &mut Window, &mut Context<ChromaApp>) + 'static,
 ) -> impl IntoElement {
     div()
         .px_4()
@@ -2710,12 +2559,55 @@ fn toggle_row(
                         .child(body.into()),
                 ),
         )
-        .child(Switch::new(id).checked(checked).on_change(cx.listener(
-            move |this, value, _, cx| {
-                on_change(this, *value);
-                cx.notify();
-            },
-        )))
+        .child(pill_toggle(
+            id,
+            checked,
+            palette,
+            cx.listener(move |this, _, window, cx| {
+                on_change(this, !checked, window, cx);
+            }),
+        ))
+}
+
+fn pill_toggle(
+    id: impl Into<ElementId>,
+    checked: bool,
+    palette: Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(px(44.))
+        .h(px(26.))
+        .rounded_full()
+        .px(px(3.))
+        .flex()
+        .items_center()
+        .when(checked, |el| el.justify_end())
+        .when(!checked, |el| el.justify_start())
+        .bg(if checked {
+            palette.accent
+        } else {
+            palette.track
+        })
+        .border_1()
+        .border_color(if checked {
+            palette.accent
+        } else {
+            palette.border
+        })
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.92))
+        .child(
+            div()
+                .w(px(20.))
+                .h(px(20.))
+                .rounded_full()
+                .bg(rgb(0xFFFFFF))
+                .border_1()
+                .border_color(palette.segment_border),
+        )
+        .on_click(on_click)
 }
 
 fn brand_mark(palette: Palette) -> impl IntoElement {
@@ -2818,11 +2710,7 @@ fn next_hotkey_action(
     current: &HotkeyAction,
     profiles: &[chromashift::models::ColorProfile],
 ) -> HotkeyAction {
-    let mut actions = vec![
-        HotkeyAction::ResetDefault,
-        HotkeyAction::ToggleAutoSwitch,
-        HotkeyAction::ToggleBypass,
-    ];
+    let mut actions = vec![HotkeyAction::ResetDefault, HotkeyAction::ToggleBypass];
     actions.extend(
         profiles
             .iter()
