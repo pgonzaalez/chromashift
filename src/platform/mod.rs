@@ -1,5 +1,7 @@
+use crate::lut::build_gamma_ramp;
 use crate::models::{
-    BackendStatus, DisplayInfo, ForegroundApp, GammaRamp, GpuBackendStatus, ProcessInfo,
+    BackendStatus, ColorAdjustments, DisplayInfo, ForegroundApp, GammaRamp, GpuBackendStatus,
+    ProcessInfo,
 };
 use std::sync::mpsc::Sender;
 
@@ -26,6 +28,26 @@ pub trait GammaController: Send {
     fn displays(&self) -> Vec<DisplayInfo>;
     fn available(&self) -> bool;
     fn detail(&self) -> String;
+
+    fn apply_color(&mut self, adjustments: &ColorAdjustments) -> Result<(), String> {
+        self.apply_ramp(&build_gamma_ramp(adjustments))
+    }
+
+    fn apply_color_to(
+        &mut self,
+        display_id: &str,
+        adjustments: &ColorAdjustments,
+    ) -> Result<(), String> {
+        self.apply_ramp_to(display_id, &build_gamma_ramp(adjustments))
+    }
+
+    fn current_ramp(&self, _display_id: &str) -> Option<GammaRamp> {
+        None
+    }
+
+    fn uses_magnification(&self) -> bool {
+        false
+    }
 }
 
 pub trait VibranceController: Send {

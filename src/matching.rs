@@ -18,6 +18,19 @@ pub fn looks_like_path(value: &str) -> bool {
     value.contains('\\') || value.contains('/') || value.contains(':')
 }
 
+/// ChromaShift must never treat its own window as a per-app color trigger.
+pub fn is_own_executable(exe_path_or_name: &str) -> bool {
+    executable_name(exe_path_or_name) == "chromashift.exe"
+}
+
+pub fn is_own_process(pid: u32, exe_path_or_name: &str) -> bool {
+    pid == std::process::id() || is_own_executable(exe_path_or_name)
+}
+
+pub fn has_enabled_app_rules(rules: &[AppRule]) -> bool {
+    rules.iter().any(|rule| rule.enabled)
+}
+
 /// Color decision for the current foreground executable.
 ///
 /// An enabled rule applies only while that executable is in front. Anything else,
@@ -190,6 +203,21 @@ mod tests {
             resolve_foreground("notepad.exe", &rules, "default"),
             ResolvedColor::Desktop("default")
         ));
+    }
+
+    #[test]
+    fn chromashift_exe_is_recognized_as_own_process() {
+        assert!(is_own_executable("chromashift.exe"));
+        assert!(is_own_executable(
+            r"C:\Users\demo\AppData\Local\ChromaShift\ChromaShift.exe"
+        ));
+        assert!(!is_own_executable("notepad.exe"));
+        assert!(is_own_process(std::process::id(), "other.exe"));
+        assert!(!has_enabled_app_rules(&[]));
+        let mut paused = rule("cs2.exe", "gaming");
+        paused.enabled = false;
+        assert!(!has_enabled_app_rules(&[paused]));
+        assert!(has_enabled_app_rules(&[rule("cs2.exe", "gaming")]));
     }
 
     #[test]

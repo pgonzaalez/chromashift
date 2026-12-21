@@ -1,5 +1,6 @@
 mod amd;
 mod gamma;
+mod magnification;
 mod nvidia;
 mod processes;
 
@@ -53,25 +54,19 @@ impl VibranceController for CompositeVibrance {
     }
 
     fn apply_vibrance(&mut self, percent: f32) -> Result<(), String> {
-        let mut applied = false;
-        let mut errors = Vec::new();
         if self.nvidia.available() {
-            match self.nvidia.apply_vibrance(percent) {
-                Ok(()) => applied = true,
-                Err(err) => errors.push(err),
+            if let Err(err) = self.nvidia.apply_vibrance(percent) {
+                crate::crashlog::log_error(&format!("NVIDIA vibrance: {err}"));
             }
         }
         if self.amd_adl.available() {
-            match self.amd_adl.apply_vibrance(percent) {
-                Ok(()) => applied = true,
-                Err(err) => errors.push(err),
+            if let Err(err) = self.amd_adl.apply_vibrance(percent) {
+                crate::crashlog::log_error(&format!("AMD vibrance: {err}"));
             }
         }
-        if applied || (!self.nvidia.available() && !self.amd_adl.available()) {
-            Ok(())
-        } else {
-            Err(errors.join("; "))
-        }
+        // GPU vibrance is best-effort: a missing or failing NvAPI/ADL path
+        // must not roll back a successful gamma or Magnification apply.
+        Ok(())
     }
 
     fn restore(&mut self) -> Result<(), String> {

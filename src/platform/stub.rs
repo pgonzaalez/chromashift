@@ -131,6 +131,13 @@ impl GammaController for StubGamma {
     fn detail(&self) -> String {
         "Gamma ramp control is available on Windows via SetDeviceGammaRamp. This build is using the development stub.".into()
     }
+
+    fn current_ramp(&self, display_id: &str) -> Option<GammaRamp> {
+        self.displays
+            .iter()
+            .find(|item| item.id == display_id || item.device_name == display_id)
+            .and_then(|display| self.current.get(&display.id).copied())
+    }
 }
 
 struct StubVibrance;

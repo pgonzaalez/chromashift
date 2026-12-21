@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.6.1"
+  !define VERSION "0.6.2"
 !endif
 
 Name "ChromaShift"
@@ -68,6 +68,13 @@ Section "ChromaShift" SecMain
   CreateShortCut "$DESKTOP\ChromaShift.lnk" "$INSTDIR\chromashift.exe" "" "$INSTDIR\chromashift.exe" 0
 
   WriteRegStr HKCU "Software\ChromaShift" "InstallDir" "$INSTDIR"
+
+  ; Stock Windows rejects wide SetDeviceGammaRamp curves unless this ICM value is 256.
+  ; The write is best-effort: a per-user installer may lack HKLM privileges.
+  ClearErrors
+  WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM" "GdiIcmGammaRange" 256
+  IfErrors 0 +2
+    DetailPrint "Could not write GdiIcmGammaRange (administrator rights required)."
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "DisplayName" "ChromaShift"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "UninstallString" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "DisplayIcon" "$INSTDIR\chromashift.exe"

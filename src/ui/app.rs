@@ -25,7 +25,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub fn run() {
     if !chromashift::instance::claim_single_instance() {
@@ -105,6 +105,9 @@ pub struct ChromaApp {
     last_applied: Option<(ColorAdjustments, String)>,
     hidden_to_tray: bool,
     applied_theme: AppTheme,
+    last_preview_at: Option<Instant>,
+    preview_dirty: bool,
+    last_shown_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -158,6 +161,7 @@ impl ChromaApp {
                 ..ColorAdjustments::default()
             });
         }
+        let last_shown_error = state.last_error.clone();
         let mut app = Self {
             engine,
             session,
@@ -175,6 +179,9 @@ impl ChromaApp {
             last_applied,
             hidden_to_tray: false,
             applied_theme,
+            last_preview_at: None,
+            preview_dirty: false,
+            last_shown_error,
             _subscriptions: Vec::new(),
         };
         app.bind_sliders(window, cx);
@@ -200,9 +207,9 @@ impl ChromaApp {
             self._subscriptions.push(cx.subscribe_in(
                 &entity,
                 window,
-                move |this, _, event: &SliderEvent, _, cx| {
+                move |this, _, event: &SliderEvent, window, cx| {
                     if let SliderEvent::Change(value) = event {
-                        this.apply_slider(field, value.start());
+                        this.apply_slider(field, value.start(), window, cx);
                         cx.notify();
                     }
                 },
@@ -252,6 +259,9 @@ impl ChromaApp {
         if self.session.safety.is_some() && self.session.tick_safety() {
             self.revert_safety();
         }
+        if self.preview_dirty {
+            self.flush_preview(None, cx);
+        }
         self.refresh_from_engine();
         self.tray.refresh(&self.engine);
     }
@@ -297,10 +307,19 @@ impl ChromaApp {
             next.applied_adjustments.clone(),
             next.applied_display_id.clone(),
         ));
+        if next.last_error != self.last_shown_error {
+            self.last_shown_error = next.last_error.clone();
+        }
         self.state = next;
     }
 
-    fn apply_slider(&mut self, field: SliderField, value: f32) {
+    fn apply_slider(
+        &mut self,
+        field: SliderField,
+        value: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut next = self.session.draft.clone();
         match field {
             SliderField::Brightness => next.brightness = value / 100.0,
@@ -316,6 +335,44 @@ impl ChromaApp {
             SliderField::GammaB => next.gamma_b = value / 100.0,
         }
         self.session.set_draft(next);
+        self.preview_dirty = true;
+        self.flush_preview(Some(window), cx);
+    }
+
+    fn flush_preview(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if !self.preview_dirty && window.is_none() {
+            return;
+        }
+        let due = self
+            .last_preview_at
+            .map(|stamp| stamp.elapsed() >= Duration::from_millis(40))
+            .unwrap_or(true);
+        if !due {
+            return;
+        }
+        match self.engine.preview_adjustments(
+            self.session.draft.clone(),
+            self.session.draft_display_id.clone(),
+        ) {
+            Ok(state) => {
+                self.last_preview_at = Some(Instant::now());
+                self.preview_dirty = false;
+                self.state = state;
+            }
+            Err(err) => {
+                self.preview_dirty = false;
+                self.last_shown_error = Some(err.clone());
+                if let Some(window) = window {
+                    window.push_notification(err, cx);
+                }
+            }
+        }
+    }
+
+    fn preview_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_dirty = true;
+        self.last_preview_at = None;
+        self.flush_preview(Some(window), cx);
     }
 
     fn sync_sliders(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -376,6 +433,7 @@ impl ChromaApp {
             self.session.draft_display_id.clone(),
         ) {
             Ok(state) => {
+                self.preview_dirty = false;
                 let display = state
                     .backend
                     .displays
@@ -396,8 +454,8 @@ impl ChromaApp {
                 self.session.draft = self.state.applied_adjustments.clone();
                 self.session.draft_display_id = self.state.applied_display_id.clone();
             }
-            Err(_) => {
-                window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
+            Err(err) => {
+                window.push_notification(error_toast(self.lang(), &err), cx);
             }
         }
     }
@@ -566,6 +624,9 @@ impl Render for ChromaApp {
                 this.handle_key(event, window, cx);
             }))
             .child(self.render_toolbar(lang, palette, cx))
+            .when(self.state.bypass, |el| {
+                el.child(self.render_bypass_banner(lang, palette, cx))
+            })
             .child(
                 div()
                     .id("workspace")
@@ -621,6 +682,7 @@ impl ChromaApp {
         let mods = event.keystroke.modifiers;
         if (mods.control || mods.platform) && key.eq_ignore_ascii_case("z") && !mods.shift {
             self.session.undo();
+            self.preview_now(window, cx);
             cx.notify();
             return;
         }
@@ -628,6 +690,7 @@ impl ChromaApp {
             && (key.eq_ignore_ascii_case("y") || (key.eq_ignore_ascii_case("z") && mods.shift))
         {
             self.session.redo();
+            self.preview_now(window, cx);
             cx.notify();
             return;
         }
@@ -636,8 +699,7 @@ impl ChromaApp {
             cx.notify();
         }
         if key == "escape" && self.session.has_pending(&self.state) {
-            self.session.discard(&self.state);
-            window.push_notification(t(self.lang(), "toast.discarded").to_string(), cx);
+            self.discard_draft(window, cx);
             cx.notify();
         }
     }
@@ -924,8 +986,9 @@ impl ChromaApp {
                             .ghost()
                             .label(t(lang, "history.undo"))
                             .disabled(self.session.past.is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.session.undo();
+                                this.preview_now(window, cx);
                                 cx.notify();
                             })),
                     )
@@ -935,8 +998,9 @@ impl ChromaApp {
                             .ghost()
                             .label(t(lang, "history.redo"))
                             .disabled(self.session.future.is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.session.redo();
+                                this.preview_now(window, cx);
                                 cx.notify();
                             })),
                     )
@@ -944,8 +1008,9 @@ impl ChromaApp {
                         Button::new("neutral")
                             .small()
                             .label(t(lang, "color.resetNeutral"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.session.set_draft(ColorAdjustments::default());
+                                this.preview_now(window, cx);
                                 cx.notify();
                             })),
                     )
@@ -1126,8 +1191,9 @@ impl ChromaApp {
                                     .child(t(lang, key).to_string()),
                             ),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.session.set_draft(adjustments.clone());
+                        this.preview_now(window, cx);
                         cx.notify();
                     }))
             }))
@@ -1232,10 +1298,11 @@ impl ChromaApp {
                         .child(
                             Switch::new("per-channel")
                                 .checked(draft.per_channel_gamma)
-                                .on_change(cx.listener(|this, checked, _, cx| {
+                                .on_change(cx.listener(|this, checked, window, cx| {
                                     let mut next = this.session.draft.clone();
                                     next.per_channel_gamma = *checked;
                                     this.session.set_draft(next);
+                                    this.preview_now(window, cx);
                                     cx.notify();
                                 })),
                         ),
@@ -1267,6 +1334,64 @@ impl ChromaApp {
                         ))
                 }),
         )
+    }
+
+    fn discard_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(err) = self.engine.end_preview() {
+            window.push_notification(error_toast(self.lang(), &err), cx);
+        }
+        self.preview_dirty = false;
+        self.session.discard(&self.state);
+        self.refresh_from_engine();
+        window.push_notification(t(self.lang(), "toast.discarded").to_string(), cx);
+    }
+
+    fn render_bypass_banner(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .px_4()
+            .py_3()
+            .bg(palette.danger)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .min_w_0()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xFFFFFF))
+                    .whitespace_normal()
+                    .child(t(lang, "bypass.banner")),
+            )
+            .child(
+                Button::new("resume-bypass")
+                    .small()
+                    .label(t(lang, "bypass.resume"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        match this.engine.set_bypass(false) {
+                            Ok(_) => {
+                                this.refresh_from_engine();
+                                window.push_notification(
+                                    t(this.lang(), "toast.bypassOff").to_string(),
+                                    cx,
+                                );
+                            }
+                            Err(err) => {
+                                window.push_notification(error_toast(this.lang(), &err), cx);
+                            }
+                        }
+                        cx.notify();
+                    })),
+            )
     }
 
     fn render_pending(
@@ -1316,11 +1441,7 @@ impl ChromaApp {
                                 Button::new("discard")
                                     .label(t(lang, "pending.discard"))
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.session.discard(&this.state);
-                                        window.push_notification(
-                                            t(this.lang(), "toast.discarded").to_string(),
-                                            cx,
-                                        );
+                                        this.discard_draft(window, cx);
                                         cx.notify();
                                     })),
                             )
@@ -1500,13 +1621,25 @@ impl ChromaApp {
                                         .label(t(lang, "profiles.activate"))
                                         .on_click(cx.listener({
                                             let id = id.clone();
-                                            move |this, _, _, cx| {
-                                                if let Some(profile) =
-                                                    this.state.config.profile_by_id(&id)
-                                                {
-                                                    this.session
-                                                        .set_draft(profile.adjustments.clone());
-                                                    this.session.view = View::Color;
+                                            move |this, _, window, cx| {
+                                                match this.engine.apply_profile(&id) {
+                                                    Ok(_) => {
+                                                        this.refresh_from_engine();
+                                                        if let Some(profile) =
+                                                            this.state.config.profile_by_id(&id)
+                                                        {
+                                                            this.session.set_draft(
+                                                                profile.adjustments.clone(),
+                                                            );
+                                                        }
+                                                        this.session.view = View::Color;
+                                                    }
+                                                    Err(err) => {
+                                                        window.push_notification(
+                                                            error_toast(this.lang(), &err),
+                                                            cx,
+                                                        );
+                                                    }
                                                 }
                                                 cx.notify();
                                             }
@@ -2110,7 +2243,22 @@ impl ChromaApp {
                             } else {
                                 t(lang, "backend.unavailable")
                             }
-                        ))),
+                        )))
+                        .child(div().text_sm().whitespace_normal().child(format!(
+                            "{}: {}",
+                            t(lang, "backend.color"),
+                            self.state.backend.gamma_detail
+                        )))
+                        .when_some(self.state.last_error.clone(), |el, err| {
+                            el.child(
+                                div()
+                                    .mt_2()
+                                    .text_sm()
+                                    .whitespace_normal()
+                                    .text_color(palette.danger)
+                                    .child(format!("{}: {err}", t(lang, "backend.lastError"))),
+                            )
+                        }),
                 ),
             ))
     }
@@ -2303,6 +2451,14 @@ fn active_label(state: &RuntimeState, lang: AppLanguage) -> String {
         .profile_by_id(&state.active_profile_id)
         .map(|profile| localized_profile_name(&profile.id, &profile.name, lang))
         .unwrap_or_else(|| t(lang, "app.desktopColor"))
+}
+
+fn error_toast(lang: AppLanguage, err: &str) -> String {
+    if err.trim().is_empty() {
+        t(lang, "toast.error")
+    } else {
+        tf(lang, "toast.errorDetail", &[("error", err.to_string())])
+    }
 }
 
 fn hotkey_label(

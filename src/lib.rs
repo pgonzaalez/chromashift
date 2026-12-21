@@ -9,6 +9,7 @@ pub mod hotkeys;
 pub mod i18n;
 pub mod instance;
 pub mod lut;
+pub mod mag_effect;
 pub mod matching;
 pub mod models;
 pub mod paths;
