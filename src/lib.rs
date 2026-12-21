@@ -9,6 +9,7 @@ pub mod hotkeys;
 pub mod i18n;
 pub mod instance;
 pub mod lut;
+pub mod mag_effect;
 pub mod matching;
 pub mod models;
 pub mod paths;
@@ -85,6 +86,7 @@ mod integration_tests {
 
     #[test]
     fn engine_initializes_against_stub_displays() {
+        let _guard = crate::engine::lock_engine_tests();
         let dir = tempfile::tempdir().unwrap();
         let (engine, _rx) = crate::Engine::initialize_in(dir.path().to_path_buf()).unwrap();
         let state = engine.snapshot();

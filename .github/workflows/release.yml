@@ -9,7 +9,7 @@ on:
       tag:
         description: Release tag to publish
         required: false
-        default: v0.6.1
+        default: v0.6.2
         type: string
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
         run: |
           if ("${{ github.event_name }}" -eq "workflow_dispatch") {
             $tag = "${{ github.event.inputs.tag }}"
-            if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v0.6.1" }
+            if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v0.6.2" }
           } else {
             $tag = "${{ github.ref_name }}"
           }

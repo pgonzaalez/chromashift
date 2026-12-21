@@ -5,6 +5,10 @@ use crate::models::{ColorAdjustments, GammaRamp};
 /// wander too far from linear, so we clamp to this window.
 pub const WINDOWS_GAMMA_MAX_DEVIATION: i32 = 32768;
 
+/// Safer deviation used when `SetDeviceGammaRamp` rejects a wide ramp and
+/// `GdiIcmGammaRange` is missing from the ICM registry key.
+pub const WINDOWS_GAMMA_SAFE_DEVIATION: i32 = 16384;
+
 pub fn identity_ramp() -> GammaRamp {
     let mut ramp = [[0u16; 256]; 3];
     for i in 0..256 {
@@ -17,10 +21,40 @@ pub fn identity_ramp() -> GammaRamp {
 }
 
 pub fn clamp_windows_gamma_value(index: usize, value: i32) -> u16 {
+    clamp_gamma_value_with_deviation(index, value, WINDOWS_GAMMA_MAX_DEVIATION)
+}
+
+pub fn clamp_gamma_value_with_deviation(index: usize, value: i32, max_deviation: i32) -> u16 {
     let identity = (index as i32) * 257;
-    let min = (identity - WINDOWS_GAMMA_MAX_DEVIATION).max(0);
-    let max = (identity + WINDOWS_GAMMA_MAX_DEVIATION).min(65535);
+    let min = (identity - max_deviation).max(0);
+    let max = (identity + max_deviation).min(65535);
     value.clamp(min, max) as u16
+}
+
+pub fn clamp_ramp_deviation(ramp: &GammaRamp, max_deviation: i32) -> GammaRamp {
+    let mut clamped = *ramp;
+    for channel in clamped.iter_mut() {
+        for (i, slot) in channel.iter_mut().enumerate() {
+            *slot = clamp_gamma_value_with_deviation(i, *slot as i32, max_deviation);
+        }
+        for i in 1..256 {
+            if channel[i] < channel[i - 1] {
+                channel[i] = channel[i - 1];
+            }
+        }
+    }
+    clamped
+}
+
+pub fn ramp_max_deviation(ramp: &GammaRamp) -> i32 {
+    let mut max = 0;
+    for channel in ramp.iter() {
+        for (i, value) in channel.iter().enumerate() {
+            let identity = (i as i32) * 257;
+            max = max.max((*value as i32 - identity).abs());
+        }
+    }
+    max
 }
 
 fn apply_curve(

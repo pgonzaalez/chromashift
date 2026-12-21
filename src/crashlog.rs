@@ -50,6 +50,10 @@ pub fn log_fatal(message: &str) {
     let _ = append_line(&format!("fatal: {message}"));
 }
 
+pub fn log_error(message: &str) {
+    let _ = append_line(&format!("error: {message}"));
+}
+
 fn append_line(message: &str) -> std::io::Result<()> {
     let path = LOG_PATH.get().cloned().unwrap_or_else(crash_log_path);
     append_line_to(&path, message)

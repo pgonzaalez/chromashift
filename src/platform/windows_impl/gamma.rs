@@ -1,9 +1,19 @@
-use crate::lut::identity_ramp;
-use crate::models::{resolve_target_display_id, DisplayInfo, GammaRamp};
+use super::magnification::MagnificationBackend;
+use crate::crashlog::log_error;
+use crate::lut::{
+    build_gamma_ramp, clamp_ramp_deviation, identity_ramp, ramp_max_deviation,
+    WINDOWS_GAMMA_SAFE_DEVIATION,
+};
+use crate::models::{resolve_target_display_id, ColorAdjustments, DisplayInfo, GammaRamp};
 use crate::platform::GammaController;
 use std::collections::HashMap;
 use windows::core::{BOOL, PCWSTR};
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Devices::Display::{
+    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, QDC_ONLY_ACTIVE_PATHS,
+};
+use windows::Win32::Foundation::{GetLastError, ERROR_SUCCESS, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     CreateDCW, DeleteDC, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW,
     DISPLAY_DEVICEW, HDC, HMONITOR, MONITORINFOEXW,
@@ -11,13 +21,22 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::ColorSystem::{GetDeviceGammaRamp, SetDeviceGammaRamp};
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ColorBackend {
+    GammaRamp,
+    Magnification,
+}
+
 pub struct WindowsGammaController {
     displays: Vec<DisplayTarget>,
     originals: HashMap<String, GammaRamp>,
     last_error: Option<String>,
     target_id: String,
+    magnification: MagnificationBackend,
+    backend: ColorBackend,
 }
 
+#[derive(Clone)]
 struct DisplayTarget {
     id: String,
     name: String,
@@ -36,6 +55,8 @@ impl WindowsGammaController {
             originals: HashMap::new(),
             last_error: None,
             target_id: String::new(),
+            magnification: MagnificationBackend::acquire(),
+            backend: ColorBackend::GammaRamp,
         };
         controller.refresh_displays();
         controller.target_id = controller.resolved_target();
@@ -78,13 +99,57 @@ impl WindowsGammaController {
             .find(|display| display.id == id || display.device == id)
     }
 
-    fn restore_device(&self, device: &str, id: &str) -> Result<(), String> {
+    fn restore_device(&mut self, device: &str, id: &str) -> Result<(), String> {
         let ramp = self
             .originals
             .get(id)
             .copied()
             .unwrap_or_else(identity_ramp);
-        write_ramp(device, &ramp)
+        let gamma_result = write_ramp(device, &ramp);
+        let mag_result = self.magnification.reset_identity();
+        match (gamma_result, mag_result) {
+            (Ok(()), _) => Ok(()),
+            (Err(_), Ok(())) if self.magnification.available() => Ok(()),
+            (Err(err), _) => Err(err),
+        }
+    }
+
+    fn apply_adjustments_to_device(
+        &mut self,
+        device: &str,
+        adjustments: &ColorAdjustments,
+    ) -> Result<(), String> {
+        let ramp = build_gamma_ramp(adjustments);
+        let acm_or_hdr = advanced_color_active();
+        if acm_or_hdr && self.magnification.available() {
+            let _ = write_ramp(device, &identity_ramp());
+            self.magnification.apply_adjustments(adjustments)?;
+            self.backend = ColorBackend::Magnification;
+            return Ok(());
+        }
+
+        match write_ramp(device, &ramp) {
+            Ok(()) => {
+                if self.backend == ColorBackend::Magnification {
+                    let _ = self.magnification.reset_identity();
+                }
+                self.backend = ColorBackend::GammaRamp;
+                Ok(())
+            }
+            Err(gamma_err) => {
+                log_error(&format!(
+                    "SetDeviceGammaRamp rejected ramp for {device}: {gamma_err}"
+                ));
+                if self.magnification.available() {
+                    self.magnification.apply_adjustments(adjustments)?;
+                    self.backend = ColorBackend::Magnification;
+                    Ok(())
+                } else {
+                    self.last_error = Some(gamma_err.clone());
+                    Err(gamma_err)
+                }
+            }
+        }
     }
 }
 
@@ -100,6 +165,7 @@ impl GammaController for WindowsGammaController {
                     captured += 1;
                 }
                 Err(err) => {
+                    log_error(&err);
                     self.last_error = Some(err);
                 }
             }
@@ -134,18 +200,46 @@ impl GammaController for WindowsGammaController {
         write_ramp(&display.device, ramp)
     }
 
+    fn apply_color(&mut self, adjustments: &ColorAdjustments) -> Result<(), String> {
+        self.refresh_displays();
+        let Some(device) = self.target_device().map(|target| target.device.clone()) else {
+            return Err("No active displays were enumerated.".into());
+        };
+        self.apply_adjustments_to_device(&device, adjustments)
+    }
+
+    fn apply_color_to(
+        &mut self,
+        display_id: &str,
+        adjustments: &ColorAdjustments,
+    ) -> Result<(), String> {
+        self.refresh_displays();
+        let Some(device) = self
+            .displays
+            .iter()
+            .find(|item| item.id == display_id || item.device == display_id)
+            .map(|display| display.device.clone())
+        else {
+            return Err(format!("Display {display_id} is not connected."));
+        };
+        self.apply_adjustments_to_device(&device, adjustments)
+    }
+
     fn restore(&mut self) -> Result<(), String> {
+        let mag_result = self.magnification.reset_identity();
         if self.originals.is_empty() {
-            return self.apply_ramp(&identity_ramp());
+            return self.apply_ramp(&identity_ramp()).or(mag_result);
         }
         self.refresh_displays();
         let mut restored = 0usize;
-        for display in &self.displays {
+        let displays = self.displays.clone();
+        for display in &displays {
             if self.restore_device(&display.device, &display.id).is_ok() {
                 restored += 1;
             }
         }
         if restored == 0 {
+            mag_result?;
             Err("Failed to restore original gamma ramps.".into())
         } else {
             Ok(())
@@ -158,6 +252,7 @@ impl GammaController for WindowsGammaController {
             .displays
             .iter()
             .find(|item| item.id == display_id || item.device == display_id)
+            .cloned()
         else {
             return Ok(());
         };
@@ -185,17 +280,42 @@ impl GammaController for WindowsGammaController {
     }
 
     fn available(&self) -> bool {
-        !self.displays.is_empty()
+        !self.displays.is_empty() || self.backend == ColorBackend::Magnification
     }
 
     fn detail(&self) -> String {
-        if self.displays.is_empty() {
-            self.last_error
-                .clone()
-                .unwrap_or_else(|| "Win32 gamma control is unavailable.".into())
-        } else {
-            format!("Win32 SetDeviceGammaRamp on {}.", self.target_display())
+        match self.backend {
+            ColorBackend::Magnification => format!(
+                "Magnification API on {}. {}",
+                self.target_display(),
+                self.magnification.detail()
+            ),
+            ColorBackend::GammaRamp => {
+                if self.displays.is_empty() {
+                    self.last_error
+                        .clone()
+                        .unwrap_or_else(|| "Win32 gamma control is unavailable.".into())
+                } else if advanced_color_active() {
+                    format!(
+                        "Gamma Ramp on {} (ACM/HDR detected; Magnification API fallback ready).",
+                        self.target_display()
+                    )
+                } else {
+                    format!("Gamma Ramp on {}.", self.target_display())
+                }
+            }
         }
+    }
+
+    fn uses_magnification(&self) -> bool {
+        self.backend == ColorBackend::Magnification
+    }
+
+    fn current_ramp(&self, display_id: &str) -> Option<GammaRamp> {
+        self.displays
+            .iter()
+            .find(|item| item.id == display_id || item.device == display_id)
+            .and_then(|display| read_ramp(&display.device).ok())
     }
 }
 
@@ -270,16 +390,20 @@ fn wchar_to_string(buf: &[u16]) -> String {
 }
 
 fn with_display_dc<T>(device: &str, f: impl FnOnce(HDC) -> Result<T, String>) -> Result<T, String> {
+    let driver: Vec<u16> = "DISPLAY".encode_utf16().chain(std::iter::once(0)).collect();
     let wide: Vec<u16> = device.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         let hdc = CreateDCW(
-            PCWSTR(wide.as_ptr()),
+            PCWSTR(driver.as_ptr()),
             PCWSTR(wide.as_ptr()),
             PCWSTR::null(),
             None,
         );
         if hdc.is_invalid() {
-            return Err(format!("CreateDCW failed for {device}"));
+            let err = GetLastError();
+            let message = format!("CreateDCW failed for {device} (GetLastError={})", err.0);
+            log_error(&message);
+            return Err(message);
         }
         let result = f(hdc);
         let _ = DeleteDC(hdc);
@@ -294,18 +418,88 @@ fn read_ramp(device: &str) -> Result<GammaRamp, String> {
         if ok.as_bool() {
             Ok(ramp)
         } else {
-            Err(format!("GetDeviceGammaRamp failed for {device}"))
+            let err = unsafe { GetLastError() };
+            let message = format!(
+                "GetDeviceGammaRamp failed for {device} (GetLastError={})",
+                err.0
+            );
+            log_error(&message);
+            Err(message)
         }
     })
 }
 
 fn write_ramp(device: &str, ramp: &GammaRamp) -> Result<(), String> {
+    match set_ramp(device, ramp) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            if ramp_max_deviation(ramp) > WINDOWS_GAMMA_SAFE_DEVIATION {
+                let safer = clamp_ramp_deviation(ramp, WINDOWS_GAMMA_SAFE_DEVIATION);
+                log_error(&format!(
+                    "{first}; retrying {device} with ±{WINDOWS_GAMMA_SAFE_DEVIATION} gamma clamp"
+                ));
+                set_ramp(device, &safer)
+                    .map_err(|second| format!("{first}; retry failed: {second}"))
+            } else {
+                Err(first)
+            }
+        }
+    }
+}
+
+fn set_ramp(device: &str, ramp: &GammaRamp) -> Result<(), String> {
     with_display_dc(device, |hdc| {
         let ok = unsafe { SetDeviceGammaRamp(hdc, ramp.as_ptr() as *const _) };
         if ok.as_bool() {
             Ok(())
         } else {
-            Err(format!("SetDeviceGammaRamp failed for {device}"))
+            let err = unsafe { GetLastError() };
+            let message = format!(
+                "SetDeviceGammaRamp failed for {device} (GetLastError={})",
+                err.0
+            );
+            log_error(&message);
+            Err(message)
         }
     })
+}
+
+fn advanced_color_active() -> bool {
+    unsafe {
+        let mut path_count = 0u32;
+        let mut mode_count = 0u32;
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+            != ERROR_SUCCESS
+        {
+            return false;
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut path_count,
+            paths.as_mut_ptr(),
+            &mut mode_count,
+            modes.as_mut_ptr(),
+            None,
+        ) != ERROR_SUCCESS
+        {
+            return false;
+        }
+        for path in paths.iter().take(path_count as usize) {
+            let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
+            info.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+            info.header.size = std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32;
+            info.header.adapterId = path.targetInfo.adapterId;
+            info.header.id = path.targetInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut info.header) == 0 {
+                let value = info.Anonymous.value;
+                let enabled = value & 0b10 != 0;
+                if enabled {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }

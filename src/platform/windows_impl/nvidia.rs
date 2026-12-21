@@ -1,3 +1,4 @@
+use crate::crashlog::log_error;
 use crate::models::GpuBackendStatus;
 use libloading::Library;
 use std::os::raw::c_void;
@@ -51,17 +52,20 @@ impl NvidiaVibrance {
     pub fn load() -> Self {
         match unsafe { Self::try_load() } {
             Ok(api) => api,
-            Err(detail) => Self {
-                _library: None,
-                initialize: None,
-                unload: None,
-                enum_display: None,
-                get_dvc_info: None,
-                set_dvc_level: None,
-                available: false,
-                detail,
-                originals: Vec::new(),
-            },
+            Err(detail) => {
+                log_error(&format!("NvAPI unavailable: {detail}"));
+                Self {
+                    _library: None,
+                    initialize: None,
+                    unload: None,
+                    enum_display: None,
+                    get_dvc_info: None,
+                    set_dvc_level: None,
+                    available: false,
+                    detail,
+                    originals: Vec::new(),
+                }
+            }
         }
     }
 
@@ -81,13 +85,19 @@ impl NvidiaVibrance {
 
         let status = initialize();
         if status != NVAPI_OK {
-            return Err(format!("NvAPI_Initialize failed with status {status}"));
+            let message = format!("NvAPI_Initialize failed with status {status}");
+            log_error(&message);
+            return Err(message);
         }
 
         let mut handle: isize = 0;
         let enum_status = enum_display(0, &mut handle);
         if enum_status != NVAPI_OK {
-            return Err("NvAPI_EnumNvidiaDisplayHandle found no NVIDIA display.".into());
+            let message = format!(
+                "NvAPI_EnumNvidiaDisplayHandle found no NVIDIA display (status {enum_status})"
+            );
+            log_error(&message);
+            return Err(message);
         }
 
         Ok(Self {
@@ -126,6 +136,11 @@ impl NvidiaVibrance {
             let mut handle: isize = 0;
             let status = unsafe { enum_display(index, &mut handle) };
             if status != NVAPI_OK {
+                if index == 0 {
+                    log_error(&format!(
+                        "NvAPI_EnumNvidiaDisplayHandle({index}) failed with status {status}"
+                    ));
+                }
                 break;
             }
             handles.push(handle);
@@ -142,7 +157,9 @@ impl NvidiaVibrance {
         if status == NVAPI_OK {
             Ok(info)
         } else {
-            Err(format!("NvAPI_GetDVCInfo failed with status {status}"))
+            let message = format!("NvAPI_GetDVCInfo failed with status {status}");
+            log_error(&message);
+            Err(message)
         }
     }
 
@@ -163,12 +180,19 @@ impl NvidiaVibrance {
         if !self.available {
             return Ok(());
         }
-        let set = self
-            .set_dvc_level
-            .ok_or_else(|| "NvAPI_SetDVCLevel is unavailable".to_string())?;
+        let Some(set) = self.set_dvc_level else {
+            log_error("NvAPI_SetDVCLevel is unavailable");
+            return Ok(());
+        };
         let mut applied = 0usize;
         for handle in self.displays() {
-            let info = self.read_info(handle)?;
+            let info = match self.read_info(handle) {
+                Ok(info) => info,
+                Err(err) => {
+                    log_error(&err);
+                    continue;
+                }
+            };
             let level = map_vibrance(
                 percent,
                 info.min_level,
@@ -179,13 +203,16 @@ impl NvidiaVibrance {
             let status = unsafe { set(handle, 0, level) };
             if status == NVAPI_OK {
                 applied += 1;
+            } else {
+                log_error(&format!(
+                    "NvAPI_SetDVCLevel failed with status {status} on handle {handle}"
+                ));
             }
         }
         if applied == 0 {
-            Err("NvAPI_SetDVCLevel did not update any display.".into())
-        } else {
-            Ok(())
+            log_error("NvAPI_SetDVCLevel did not update any display.");
         }
+        Ok(())
     }
 
     pub fn restore(&mut self) -> Result<(), String> {
