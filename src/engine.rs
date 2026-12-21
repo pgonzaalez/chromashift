@@ -2,7 +2,6 @@ use crate::config::{config_file_path, load_or_default, save_to_path};
 use crate::crashlog::log_error;
 use crate::displays::resolve_connected_target;
 use crate::lut::build_gamma_ramp;
-use crate::matching::{has_enabled_app_rules, is_own_process, resolve_foreground, ResolvedColor};
 use crate::models::{
     ActiveColorSource, AppColorMode, AppConfig, ColorAdjustments, ForegroundApp, MonitorAssignment,
     RuntimeState,
@@ -10,10 +9,6 @@ use crate::models::{
 use crate::platform::{
     backend_status, create_gamma_controller, create_process_monitor, create_vibrance_controller,
     GammaController, ProcessMonitor, VibranceController,
-};
-use crate::schedule::{
-    local_minutes_now, next_switch_hhmm, period_at, profile_id_for_period, targets_display,
-    SchedulePeriod,
 };
 use parking_lot::Mutex;
 use std::path::PathBuf;
@@ -34,7 +29,6 @@ pub struct EngineInner {
     pub processes: Box<dyn ProcessMonitor>,
     pub previewing: bool,
     pub applied_adjustments: ColorAdjustments,
-    pub last_schedule_period: Option<SchedulePeriod>,
 }
 
 #[derive(Clone)]
@@ -66,7 +60,7 @@ impl Engine {
         let _ = processes.start_watching(tx);
 
         let default_id = config.settings.default_profile_id.clone();
-        let auto_switch = config.settings.auto_switch;
+        let auto_switch = false;
         let engine = Self {
             inner: Arc::new(Mutex::new(EngineInner {
                 config_path,
@@ -82,7 +76,6 @@ impl Engine {
                 processes,
                 previewing: false,
                 applied_adjustments: ColorAdjustments::default(),
-                last_schedule_period: None,
             })),
         };
 
@@ -96,16 +89,6 @@ impl Engine {
             return apply_bypass_locked(&mut inner);
         }
         reapply_saved_monitors_locked(&mut inner)?;
-        if inner.config.schedule.enabled {
-            apply_schedule_locked(&mut inner, true)?;
-        }
-        if inner.auto_switch
-            && inner.foreground.is_some()
-            && has_enabled_app_rules(&inner.config.app_rules)
-            && !foreground_is_self(&inner)
-        {
-            maybe_apply_foreground_locked(&mut inner)?;
-        }
         if inner
             .config
             .assignment_for(&inner.gamma.target_display())
@@ -125,22 +108,20 @@ impl Engine {
 
     pub fn snapshot(&self) -> RuntimeState {
         let inner = self.inner.lock();
-        let now = local_minutes_now();
-        let period = period_at(&inner.config.schedule, now);
         RuntimeState {
             config: inner.config.clone(),
             active_profile_id: inner.active_profile_id.clone(),
             active_rule_id: inner.active_rule_id.clone(),
             active_source: inner.active_source,
-            auto_switch: inner.auto_switch,
+            auto_switch: false,
             foreground: inner.foreground.clone(),
             backend: backend_status(inner.gamma.as_ref(), inner.vibrance.as_ref()),
             last_error: inner.last_error.clone(),
             applied_adjustments: inner.applied_adjustments.clone(),
             applied_display_id: inner.gamma.target_display(),
             bypass: inner.config.settings.bypass,
-            schedule_period: period.map(|value| value.as_str().to_string()),
-            schedule_next_switch: next_switch_hhmm(&inner.config.schedule, now),
+            schedule_period: None,
+            schedule_next_switch: None,
         }
     }
 
@@ -149,20 +130,12 @@ impl Engine {
         inner.previewing = false;
         let previous_bypass = inner.config.settings.bypass;
         inner.config = config.sanitize();
-        inner.auto_switch = inner.config.settings.auto_switch;
+        inner.auto_switch = false;
         save_to_path(&inner.config_path, &inner.config).map_err(|e| e.to_string())?;
         if inner.config.settings.bypass {
             apply_bypass_locked(&mut inner)?;
         } else if previous_bypass {
             reapply_all_assignments_locked(&mut inner)?;
-        } else if inner.config.schedule.enabled {
-            apply_schedule_locked(&mut inner, true)?;
-            maybe_apply_foreground_locked(&mut inner)?;
-        } else if inner.auto_switch {
-            maybe_apply_foreground_locked(&mut inner)?;
-            if inner.active_rule_id.is_none() {
-                reapply_current_locked(&mut inner)?;
-            }
         } else {
             reapply_current_locked(&mut inner)?;
         }
@@ -312,10 +285,6 @@ impl Engine {
             apply_bypass_locked(&mut inner)?;
         } else {
             reapply_all_assignments_locked(&mut inner)?;
-            if inner.config.schedule.enabled {
-                apply_schedule_locked(&mut inner, true)?;
-            }
-            maybe_apply_foreground_locked(&mut inner)?;
         }
         drop(inner);
         Ok(self.snapshot())
@@ -329,14 +298,11 @@ impl Engine {
         self.set_bypass(enabled)
     }
 
-    pub fn set_auto_switch(&self, enabled: bool) -> Result<RuntimeState, String> {
+    pub fn set_auto_switch(&self, _enabled: bool) -> Result<RuntimeState, String> {
         let mut inner = self.inner.lock();
-        inner.auto_switch = enabled;
-        inner.config.settings.auto_switch = enabled;
+        inner.auto_switch = false;
+        inner.config.settings.auto_switch = false;
         persist_locked(&inner)?;
-        if enabled && !inner.config.settings.bypass {
-            maybe_apply_foreground_locked(&mut inner)?;
-        }
         drop(inner);
         Ok(self.snapshot())
     }
@@ -351,37 +317,14 @@ impl Engine {
 
     pub fn handle_foreground(&self, app: ForegroundApp) -> Result<Option<RuntimeState>, String> {
         let mut inner = self.inner.lock();
-        let own = is_own_process(app.pid, &app.path) || is_own_process(app.pid, &app.name);
         inner.foreground = Some(app);
-        if inner.previewing || !inner.auto_switch || inner.config.settings.bypass || own {
-            drop(inner);
-            return Ok(Some(self.snapshot()));
-        }
-        if !has_enabled_app_rules(&inner.config.app_rules) {
-            drop(inner);
-            return Ok(Some(self.snapshot()));
-        }
-        maybe_apply_foreground_locked(&mut inner)?;
         drop(inner);
         Ok(Some(self.snapshot()))
     }
 
     pub fn tick_schedule(&self) -> Result<Option<RuntimeState>, String> {
-        let mut inner = self.inner.lock();
-        if inner.previewing || inner.config.settings.bypass || !inner.config.schedule.enabled {
-            return Ok(None);
-        }
-        let now = local_minutes_now();
-        let Some(period) = period_at(&inner.config.schedule, now) else {
-            return Ok(None);
-        };
-        if inner.last_schedule_period == Some(period) {
-            return Ok(None);
-        }
-        apply_schedule_locked(&mut inner, false)?;
-        persist_locked(&inner)?;
-        drop(inner);
-        Ok(Some(self.snapshot()))
+        // Schedule overrides are disabled; leftover JSON settings must not change color.
+        Ok(None)
     }
 
     pub fn list_processes(&self) -> Vec<crate::models::ProcessInfo> {
@@ -426,28 +369,8 @@ pub fn lock_engine_tests() -> parking_lot::MutexGuard<'static, ()> {
     LOCK.lock()
 }
 
-enum ForegroundDecision {
-    Profile {
-        rule_id: String,
-        profile_id: String,
-    },
-    Custom {
-        rule_id: String,
-        adjustments: ColorAdjustments,
-    },
-    Unmatched,
-}
-
 fn persist_locked(inner: &EngineInner) -> Result<(), String> {
     save_to_path(&inner.config_path, &inner.config).map_err(|e| e.to_string())
-}
-
-fn foreground_is_self(inner: &EngineInner) -> bool {
-    inner
-        .foreground
-        .as_ref()
-        .map(|fg| is_own_process(fg.pid, &fg.path) || is_own_process(fg.pid, &fg.name))
-        .unwrap_or(false)
 }
 
 fn disable_bypass_locked(inner: &mut EngineInner) -> Result<(), String> {
@@ -457,92 +380,12 @@ fn disable_bypass_locked(inner: &mut EngineInner) -> Result<(), String> {
     Ok(())
 }
 
-fn maybe_apply_foreground_locked(inner: &mut EngineInner) -> Result<(), String> {
-    if inner.config.settings.bypass || inner.previewing || !inner.auto_switch {
-        return Ok(());
-    }
-    if !has_enabled_app_rules(&inner.config.app_rules) || foreground_is_self(inner) {
-        return Ok(());
-    }
-    apply_for_foreground_locked(inner)
-}
-
-fn apply_for_foreground_locked(inner: &mut EngineInner) -> Result<(), String> {
-    if inner.config.settings.bypass {
-        return apply_bypass_locked(inner);
-    }
-    let path = inner
-        .foreground
-        .as_ref()
-        .map(|fg| fg.path.clone())
-        .unwrap_or_default();
-    let default_id = inner.config.settings.default_profile_id.clone();
-    let decision = match resolve_foreground(&path, &inner.config.app_rules, &default_id) {
-        ResolvedColor::RuleProfile {
-            rule_id,
-            profile_id,
-        } => ForegroundDecision::Profile {
-            rule_id: rule_id.to_string(),
-            profile_id: profile_id.to_string(),
-        },
-        ResolvedColor::RuleCustom {
-            rule_id,
-            adjustments,
-        } => ForegroundDecision::Custom {
-            rule_id: rule_id.to_string(),
-            adjustments: adjustments.clone(),
-        },
-        ResolvedColor::Desktop(_) => ForegroundDecision::Unmatched,
-    };
-
-    match decision {
-        ForegroundDecision::Profile {
-            rule_id,
-            profile_id,
-        } => {
-            inner.active_rule_id = Some(rule_id);
-            inner.active_source = ActiveColorSource::Profile;
-            apply_profile_locked(inner, &profile_id, false)
-        }
-        ForegroundDecision::Custom {
-            rule_id,
-            adjustments,
-        } => {
-            inner.active_rule_id = Some(rule_id);
-            inner.active_source = ActiveColorSource::Custom;
-            inner.active_profile_id.clear();
-            let display_id = inner.gamma.target_display();
-            apply_adjustments_to_display_locked(
-                inner,
-                &display_id,
-                &adjustments,
-                "",
-                ActiveColorSource::Custom,
-                false,
-            )
-        }
-        ForegroundDecision::Unmatched => restore_after_unmatched_foreground_locked(inner),
-    }
-}
-
-fn restore_after_unmatched_foreground_locked(inner: &mut EngineInner) -> Result<(), String> {
-    if inner.active_rule_id.is_none() {
-        // A non-matching foreground event must not clobber manual adjustments.
-        return Ok(());
-    }
-    inner.active_rule_id = None;
-    restore_committed_locked(inner)
-}
-
 fn restore_committed_locked(inner: &mut EngineInner) -> Result<(), String> {
     if inner.config.settings.bypass {
         return apply_bypass_locked(inner);
     }
     if !inner.config.monitor_assignments.is_empty() {
         reapply_saved_monitors_locked(inner)?;
-        if inner.config.schedule.enabled {
-            apply_schedule_locked(inner, true)?;
-        }
         return Ok(());
     }
     let display_id = inner.gamma.target_display();
@@ -574,7 +417,7 @@ fn reapply_current_locked(inner: &mut EngineInner) -> Result<(), String> {
                     false,
                 )
             } else {
-                maybe_apply_foreground_locked(inner)
+                restore_committed_locked(inner)
             }
         }
         ActiveColorSource::Profile | ActiveColorSource::Desktop | ActiveColorSource::Manual => {
@@ -734,43 +577,6 @@ fn reapply_all_assignments_locked(inner: &mut EngineInner) -> Result<(), String>
     reapply_saved_monitors_locked(inner)
 }
 
-fn apply_schedule_locked(inner: &mut EngineInner, force: bool) -> Result<(), String> {
-    let now = local_minutes_now();
-    let Some(period) = period_at(&inner.config.schedule, now) else {
-        inner.last_schedule_period = None;
-        return Ok(());
-    };
-    if !force && inner.last_schedule_period == Some(period) {
-        return Ok(());
-    }
-    let profile_id = profile_id_for_period(&inner.config.schedule, period).to_string();
-    let profile = inner
-        .config
-        .profile_by_id(&profile_id)
-        .cloned()
-        .unwrap_or_else(|| inner.config.default_profile());
-    let displays = inner.gamma.displays();
-    for display in displays {
-        if !targets_display(&inner.config.schedule, &display.id) {
-            continue;
-        }
-        apply_adjustments_to_display_locked(
-            inner,
-            &display.id,
-            &profile.adjustments,
-            &profile.id,
-            ActiveColorSource::Desktop,
-            true,
-        )?;
-    }
-    inner.last_schedule_period = Some(period);
-    inner.active_rule_id = None;
-    inner.active_source = ActiveColorSource::Desktop;
-    inner.active_profile_id = profile.id;
-    sync_active_from_target_locked(inner);
-    Ok(())
-}
-
 fn sync_active_from_target_locked(inner: &mut EngineInner) {
     let display_id = inner.gamma.target_display();
     if let Some(assignment) = inner.config.assignment_for(&display_id).cloned() {
@@ -858,7 +664,7 @@ mod tests {
         engine.handle_foreground(notepad()).unwrap();
         engine.handle_foreground(game()).unwrap();
         let state = engine.snapshot();
-        assert!(state.auto_switch);
+        assert!(!state.auto_switch);
         assert!(state.config.app_rules.is_empty());
         assert!((state.applied_adjustments.brightness - 0.82).abs() < f32::EPSILON);
         assert_eq!(state.applied_adjustments.temperature, 4200);
@@ -931,8 +737,8 @@ mod tests {
         engine.save_config(config).unwrap();
         engine.handle_foreground(game()).unwrap();
         let matched = engine.snapshot();
-        assert_eq!(matched.active_rule_id.as_deref(), Some("game"));
-        assert!((matched.applied_adjustments.contrast - 1.2).abs() < f32::EPSILON);
+        assert!(matched.active_rule_id.is_none());
+        assert!((matched.applied_adjustments.brightness - 0.82).abs() < f32::EPSILON);
         engine.handle_foreground(notepad()).unwrap();
         let restored = engine.snapshot();
         assert!(restored.active_rule_id.is_none());
@@ -989,6 +795,28 @@ mod tests {
             .unwrap();
         assert_hardware_ramp(&engine, &display, &preview);
         engine.end_preview().unwrap();
+        assert_hardware_ramp(&engine, &display, &warm());
+    }
+
+    #[test]
+    fn enabled_schedule_never_overrides_saved_color() {
+        let _guard = lock_engine_tests();
+        let dir = tempfile::tempdir().unwrap();
+        let path = config_file_path(dir.path());
+        let mut config = AppConfig::default();
+        config.schedule.enabled = true;
+        config.schedule.night_start = "00:00".into();
+        config.schedule.night_end = "23:59".into();
+        save_to_path(&path, &config).unwrap();
+        let (engine, _rx) = Engine::initialize_in(dir.path().to_path_buf()).unwrap();
+        let display = engine.snapshot().backend.displays[0].id.clone();
+        engine.confirm_color(warm(), display.clone()).unwrap();
+        assert!(engine.tick_schedule().unwrap().is_none());
+        let state = engine.snapshot();
+        assert!(state.config.schedule.enabled);
+        assert!(state.schedule_period.is_none());
+        assert!((state.applied_adjustments.brightness - 0.82).abs() < f32::EPSILON);
+        assert_eq!(state.applied_adjustments.temperature, 4200);
         assert_hardware_ramp(&engine, &display, &warm());
     }
 }

@@ -8,6 +8,10 @@ pub struct Palette {
     pub sidebar: Rgba,
     pub card: Rgba,
     pub card_alt: Rgba,
+    pub track: Rgba,
+    pub segment: Rgba,
+    pub segment_border: Rgba,
+    pub hover: Rgba,
     pub border: Rgba,
     pub hairline: Rgba,
     pub muted: Rgba,
@@ -24,12 +28,16 @@ impl Palette {
         if theme == AppTheme::Light {
             Self {
                 canvas: rgb(0xF2F2F7),
-                sidebar: rgb(0xF5F5F7),
+                sidebar: rgb(0xFFFFFF),
                 card: rgb(0xFFFFFF),
                 card_alt: rgb(0xE5E5EA),
-                border: rgba(0x00000014),
+                track: rgb(0xE5E5EA),
+                segment: rgb(0xFFFFFF),
+                segment_border: rgba(0x0000001F),
+                hover: rgba(0x0000000F),
+                border: rgba(0x0000001F),
                 hairline: rgba(0x3C3C432E),
-                muted: rgb(0x8E8E93),
+                muted: rgb(0x6C6C70),
                 text: rgb(0x1C1C1E),
                 accent: rgb(0x007AFF),
                 accent_soft: rgba(0x007AFF1F),
@@ -39,16 +47,20 @@ impl Palette {
             }
         } else {
             Self {
-                canvas: rgb(0x161618),
+                canvas: rgb(0x121214),
                 sidebar: rgb(0x1C1C1E),
                 card: rgb(0x2C2C2E),
-                card_alt: rgb(0x242426),
-                border: rgba(0xFFFFFF14),
-                hairline: rgba(0xFFFFFF14),
-                muted: rgb(0x8E8E93),
+                card_alt: rgb(0x3A3A3C),
+                track: rgb(0x2C2C2E),
+                segment: rgb(0x48484A),
+                segment_border: rgba(0xFFFFFF2E),
+                hover: rgba(0xFFFFFF14),
+                border: rgba(0xFFFFFF24),
+                hairline: rgba(0xFFFFFF1F),
+                muted: rgb(0xAEAEB2),
                 text: rgb(0xF5F5F7),
                 accent: rgb(0x0A84FF),
-                accent_soft: rgba(0x0A84FF29),
+                accent_soft: rgba(0x0A84FF33),
                 fill: rgb(0x0A84FF),
                 thumb: rgb(0xFFFFFF),
                 danger: rgb(0xFF453A),
@@ -105,8 +117,8 @@ pub fn apply_theme(theme: AppTheme, cx: &mut App) {
         current.colors.switch_thumb = palette.thumb.into();
         current.colors.input = palette.card.into();
         current.colors.ring = palette.accent.into();
-        current.colors.tab = palette.card_alt.into();
-        current.colors.tab_active = palette.card.into();
+        current.colors.tab = palette.track.into();
+        current.colors.tab_active = palette.segment.into();
         current.colors.tab_foreground = palette.muted.into();
         current.colors.tab_active_foreground = palette.text.into();
         current.colors.popover = palette.card.into();
@@ -129,7 +141,7 @@ pub fn window_size_for_display(cx: &App) -> Size<Pixels> {
 }
 
 pub fn minimum_window_size(cx: &App) -> Size<Pixels> {
-    let mut width = px(680.);
+    let mut width = px(720.);
     let mut height = px(520.);
     if let Some(display) = cx.primary_display() {
         let visible = display.visible_bounds().size;
