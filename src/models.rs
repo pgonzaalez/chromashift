@@ -213,6 +213,7 @@ pub enum HotkeyAction {
     ActivateProfile { profile_id: String },
     ResetDefault,
     ToggleAutoSwitch,
+    ToggleBypass,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

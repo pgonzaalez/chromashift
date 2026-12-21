@@ -7,7 +7,6 @@ pub enum View {
     Color,
     PerApp,
     Profiles,
-    Schedule,
     Keys,
     Settings,
 }

@@ -1,4 +1,5 @@
-use crate::models::{AppColorMode, AppRule, ColorAdjustments};
+use crate::models::{AppColorMode, AppRule, ColorAdjustments, ProcessInfo};
+use std::collections::HashMap;
 
 pub fn normalize_separators(value: &str) -> String {
     value.replace('/', "\\")
@@ -29,6 +30,46 @@ pub fn is_own_process(pid: u32, exe_path_or_name: &str) -> bool {
 
 pub fn has_enabled_app_rules(rules: &[AppRule]) -> bool {
     rules.iter().any(|rule| rule.enabled)
+}
+
+/// Open apps for the Per-App picker: titled windows only, no ChromaShift, unique exe names.
+pub fn open_apps_for_picker(processes: Vec<ProcessInfo>) -> Vec<ProcessInfo> {
+    let mut by_name: HashMap<String, ProcessInfo> = HashMap::new();
+    for process in processes {
+        if is_own_process(process.pid, &process.name) || is_own_process(process.pid, &process.path)
+        {
+            continue;
+        }
+        if process.title.trim().is_empty() {
+            continue;
+        }
+        let key = executable_name(if process.name.trim().is_empty() {
+            &process.path
+        } else {
+            &process.name
+        });
+        if key.is_empty() {
+            continue;
+        }
+        match by_name.get(&key) {
+            Some(existing) if !existing.title.trim().is_empty() => {}
+            _ => {
+                by_name.insert(key, process);
+            }
+        }
+    }
+    let mut apps: Vec<ProcessInfo> = by_name.into_values().collect();
+    apps.sort_by(|a, b| {
+        a.title
+            .to_ascii_lowercase()
+            .cmp(&b.title.to_ascii_lowercase())
+            .then(
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase()),
+            )
+    });
+    apps
 }
 
 /// Color decision for the current foreground executable.
@@ -218,6 +259,46 @@ mod tests {
         paused.enabled = false;
         assert!(!has_enabled_app_rules(&[paused]));
         assert!(has_enabled_app_rules(&[rule("cs2.exe", "gaming")]));
+    }
+
+    #[test]
+    fn open_apps_picker_filters_self_untitled_and_duplicates() {
+        let apps = open_apps_for_picker(vec![
+            ProcessInfo {
+                pid: 1,
+                name: "chromashift.exe".into(),
+                path: r"C:\ChromaShift\chromashift.exe".into(),
+                title: "ChromaShift".into(),
+            },
+            ProcessInfo {
+                pid: 2,
+                name: "svchost.exe".into(),
+                path: r"C:\Windows\svchost.exe".into(),
+                title: String::new(),
+            },
+            ProcessInfo {
+                pid: 3,
+                name: "VALORANT-Win64-Shipping.exe".into(),
+                path: r"C:\Riot Games\VALORANT\live\VALORANT-Win64-Shipping.exe".into(),
+                title: "VALORANT".into(),
+            },
+            ProcessInfo {
+                pid: 4,
+                name: "VALORANT-Win64-Shipping.exe".into(),
+                path: r"C:\Riot Games\VALORANT\live\VALORANT-Win64-Shipping.exe".into(),
+                title: "VALORANT".into(),
+            },
+            ProcessInfo {
+                pid: 5,
+                name: "Code.exe".into(),
+                path: r"C:\Users\demo\AppData\Local\Programs\Microsoft VS Code\Code.exe".into(),
+                title: "Visual Studio Code".into(),
+            },
+        ]);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].title, "VALORANT");
+        assert_eq!(apps[0].name, "VALORANT-Win64-Shipping.exe");
+        assert_eq!(apps[1].title, "Visual Studio Code");
     }
 
     #[test]
