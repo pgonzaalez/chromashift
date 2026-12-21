@@ -24,7 +24,11 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+const APP_LOGO_PNG: &[u8] = include_bytes!("../../assets/128x128.png");
+const APP_WINDOW_ICON_PNG: &[u8] = include_bytes!("../../assets/256x256.png");
 
 pub fn run() {
     if !chromashift::instance::claim_single_instance() {
@@ -56,6 +60,7 @@ pub fn run() {
                         traffic_light_position: None,
                     }),
                     window_min_size: Some(minimum_window_size(cx)),
+                    icon: window_icon(),
                     ..Default::default()
                 },
                 cx,
@@ -66,6 +71,24 @@ pub fn run() {
             )
             .detach_and_log_err(cx);
         });
+}
+
+fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    image::load_from_memory(APP_WINDOW_ICON_PNG)
+        .ok()
+        .map(|image| Arc::new(image.into_rgba8()))
+}
+
+fn app_logo_image() -> Arc<Image> {
+    Arc::new(Image::from_bytes(ImageFormat::Png, APP_LOGO_PNG.to_vec()))
+}
+
+fn app_logo(size: f32) -> impl IntoElement {
+    img(app_logo_image())
+        .w(px(size))
+        .h(px(size))
+        .rounded(px(size * 0.22))
+        .flex_shrink_0()
 }
 
 fn env_pixels(name: &str) -> Option<Pixels> {
@@ -756,7 +779,7 @@ impl ChromaApp {
                     .items_center()
                     .gap_2()
                     .flex_shrink_0()
-                    .child(brand_mark(palette))
+                    .child(app_logo(22.))
                     .when(show_wordmark, |el| {
                         el.child(
                             div()
@@ -2045,6 +2068,32 @@ impl ChromaApp {
             .gap_4()
             .w_full()
             .min_w_0()
+            .child(grouped_card(
+                palette,
+                div()
+                    .p_4()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(app_logo(48.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t(lang, "app.name")),
+                            )
+                            .child(div().text_xs().text_color(palette.muted).child(tf(
+                                lang,
+                                "app.version",
+                                &[("version", APP_VERSION.into())],
+                            ))),
+                    ),
+            ))
             .child(section_block(
                 t(lang, "section.appearance"),
                 palette,
@@ -2608,23 +2657,6 @@ fn pill_toggle(
                 .border_color(palette.segment_border),
         )
         .on_click(on_click)
-}
-
-fn brand_mark(palette: Palette) -> impl IntoElement {
-    div()
-        .w(px(22.))
-        .h(px(22.))
-        .rounded(px(6.))
-        .bg(palette.track)
-        .border_1()
-        .border_color(palette.border)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(2.))
-        .child(div().w(px(3.)).h(px(12.)).rounded_full().bg(rgb(0xFF6B8A)))
-        .child(div().w(px(3.)).h(px(12.)).rounded_full().bg(rgb(0x3DDC97)))
-        .child(div().w(px(3.)).h(px(12.)).rounded_full().bg(rgb(0x8B7CFF)))
 }
 
 fn segmented_track(palette: Palette) -> gpui_kit::Div {

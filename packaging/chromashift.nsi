@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.6.3"
+  !define VERSION "0.6.4"
 !endif
 
 Name "ChromaShift"
@@ -63,9 +63,9 @@ Section "ChromaShift" SecMain
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\ChromaShift"
-  CreateShortCut "$SMPROGRAMS\ChromaShift\ChromaShift.lnk" "$INSTDIR\chromashift.exe" "" "$INSTDIR\chromashift.exe" 0
-  CreateShortCut "$SMPROGRAMS\ChromaShift\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
-  CreateShortCut "$DESKTOP\ChromaShift.lnk" "$INSTDIR\chromashift.exe" "" "$INSTDIR\chromashift.exe" 0
+  CreateShortCut "$SMPROGRAMS\ChromaShift\ChromaShift.lnk" "$INSTDIR\chromashift.exe" "" "$INSTDIR\icon.ico" 0
+  CreateShortCut "$SMPROGRAMS\ChromaShift\Uninstall.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\icon.ico" 0
+  CreateShortCut "$DESKTOP\ChromaShift.lnk" "$INSTDIR\chromashift.exe" "" "$INSTDIR\icon.ico" 0
 
   WriteRegStr HKCU "Software\ChromaShift" "InstallDir" "$INSTDIR"
 
@@ -77,7 +77,7 @@ Section "ChromaShift" SecMain
     DetailPrint "Could not write GdiIcmGammaRange (administrator rights required)."
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "DisplayName" "ChromaShift"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "UninstallString" "$INSTDIR\Uninstall.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "DisplayIcon" "$INSTDIR\chromashift.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "Publisher" "ChromaShift"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "DisplayVersion" "${VERSION}"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "NoModify" 1
