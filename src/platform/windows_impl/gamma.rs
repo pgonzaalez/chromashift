@@ -55,7 +55,7 @@ impl WindowsGammaController {
             originals: HashMap::new(),
             last_error: None,
             target_id: String::new(),
-            magnification: MagnificationBackend::load(),
+            magnification: MagnificationBackend::acquire(),
             backend: ColorBackend::GammaRamp,
         };
         controller.refresh_displays();
@@ -130,7 +130,9 @@ impl WindowsGammaController {
 
         match write_ramp(device, &ramp) {
             Ok(()) => {
-                let _ = self.magnification.reset_identity();
+                if self.backend == ColorBackend::Magnification {
+                    let _ = self.magnification.reset_identity();
+                }
                 self.backend = ColorBackend::GammaRamp;
                 Ok(())
             }
@@ -278,7 +280,7 @@ impl GammaController for WindowsGammaController {
     }
 
     fn available(&self) -> bool {
-        !self.displays.is_empty() || self.magnification.available()
+        !self.displays.is_empty() || self.backend == ColorBackend::Magnification
     }
 
     fn detail(&self) -> String {
@@ -293,7 +295,7 @@ impl GammaController for WindowsGammaController {
                     self.last_error
                         .clone()
                         .unwrap_or_else(|| "Win32 gamma control is unavailable.".into())
-                } else if advanced_color_active() && self.magnification.available() {
+                } else if advanced_color_active() {
                     format!(
                         "Gamma Ramp on {} (ACM/HDR detected; Magnification API fallback ready).",
                         self.target_display()
@@ -307,6 +309,13 @@ impl GammaController for WindowsGammaController {
 
     fn uses_magnification(&self) -> bool {
         self.backend == ColorBackend::Magnification
+    }
+
+    fn current_ramp(&self, display_id: &str) -> Option<GammaRamp> {
+        self.displays
+            .iter()
+            .find(|item| item.id == display_id || item.device == display_id)
+            .and_then(|display| read_ramp(&display.device).ok())
     }
 }
 
