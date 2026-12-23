@@ -1,6 +1,6 @@
 [package]
 name = "chromashift"
-version = "0.6.4"
+version = "0.6.5"
 description = "Native per-monitor Windows color control with a GPU-rendered GPUI interface"
 authors = ["ChromaShift"]
 edition = "2021"

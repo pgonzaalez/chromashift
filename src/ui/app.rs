@@ -679,6 +679,9 @@ impl Render for ChromaApp {
                     .pt_5()
                     .pb_5()
                     .flex()
+                    // Let the content column keep its natural height. A stretched
+                    // flex child matches the viewport, leaving nothing to scroll.
+                    .items_start()
                     .justify_center()
                     .child(
                         div()
