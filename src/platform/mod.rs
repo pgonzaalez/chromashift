@@ -79,3 +79,26 @@ pub fn backend_status(
         gpu_backends: vibrance.statuses(),
     }
 }
+
+/// Give the process a stable taskbar identity so Windows does not group it under
+/// a stale shortcut icon left behind by older builds.
+pub fn set_app_user_model_id() {
+    #[cfg(windows)]
+    {
+        use windows::core::w;
+        use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+        let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("ChromaShift.Desktop")) };
+    }
+}
+
+/// Ask Explorer to drop cached icons so shortcuts and taskbar entries pick up
+/// the current ChromaShift logo after an install or update.
+pub fn refresh_shell_icons() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+        unsafe {
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        }
+    }
+}

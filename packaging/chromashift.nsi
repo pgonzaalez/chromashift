@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.7.1"
+  !define VERSION "0.7.2"
 !endif
 
 Name "ChromaShift"
@@ -83,6 +83,9 @@ Section "ChromaShift" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "DisplayVersion" "${VERSION}"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChromaShift" "NoRepair" 1
+
+  ; Drop cached Explorer/taskbar icons so the new logo shows up immediately.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 
   ; Silent installs (in-app auto-update) relaunch the freshly installed app.
   IfSilent +2

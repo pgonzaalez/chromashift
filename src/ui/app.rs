@@ -11,6 +11,7 @@ use chromashift::models::{
 use chromashift::paths::APP_VERSION;
 use chromashift::profiles::{
     create_custom_profile, delete_custom_profile, duplicate_profile, is_builtin_profile,
+    rename_profile, update_profile_adjustments, PROFILE_ACCENTS,
 };
 use chromashift::session::{display_title, Session, View};
 use chromashift::tray::{TrayCommand, TrayService};
@@ -44,6 +45,8 @@ pub fn run() {
         return;
     }
     chromashift::crashlog::log_startup("single-instance lock acquired");
+    chromashift::platform::set_app_user_model_id();
+    chromashift::platform::refresh_shell_icons();
     application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
@@ -132,6 +135,9 @@ pub struct ChromaApp {
     state: RuntimeState,
     sliders: SliderBank,
     profile_name: Entity<InputState>,
+    edit_profile_name: Entity<InputState>,
+    editing_profile: Option<String>,
+    edit_profile_accent: String,
     hotkeys: HotkeyService,
     hotkeys_suspended: bool,
     recording_hotkey: Option<String>,
@@ -175,6 +181,7 @@ impl ChromaApp {
         }
         let sliders = SliderBank::from_adjustments(&session.draft, cx);
         let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre"));
+        let edit_profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre"));
         let mut hotkeys = HotkeyService::new();
         let hotkeys_suspended = session.view == View::Keys;
         if !hotkeys_suspended {
@@ -205,6 +212,9 @@ impl ChromaApp {
             state,
             sliders,
             profile_name,
+            edit_profile_name,
+            editing_profile: None,
+            edit_profile_accent: PROFILE_ACCENTS[0].to_string(),
             hotkeys,
             hotkeys_suspended,
             recording_hotkey: None,
@@ -1894,6 +1904,61 @@ impl ChromaApp {
             )
     }
 
+    fn begin_edit_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = self.state.config.profile_by_id(id).cloned() else {
+            return;
+        };
+        self.editing_profile = Some(id.to_string());
+        self.edit_profile_accent = profile.accent.clone();
+        self.edit_profile_name.update(cx, |state, cx| {
+            state.set_value(profile.name.clone(), window, cx);
+        });
+        cx.notify();
+    }
+
+    fn cancel_edit_profile(&mut self, cx: &mut Context<Self>) {
+        self.editing_profile = None;
+        cx.notify();
+    }
+
+    fn save_profile_edit(
+        &mut self,
+        id: &str,
+        apply_draft: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.edit_profile_name.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            window.push_notification(t(self.lang(), "profiles.nameRequired").to_string(), cx);
+            return;
+        }
+        let mut config = self.state.config.clone();
+        let accent = self.edit_profile_accent.clone();
+        let draft = self.session.draft.clone();
+        rename_profile(&mut config.profiles, id, &name);
+        if let Some(profile) = config.profiles.iter_mut().find(|item| item.id == id) {
+            if !is_builtin_profile(profile) && !accent.trim().is_empty() {
+                profile.accent = accent;
+            }
+        }
+        if apply_draft {
+            update_profile_adjustments(&mut config.profiles, id, draft);
+        }
+        if self.persist(config) {
+            let key = if apply_draft {
+                "profiles.updatedDraft"
+            } else {
+                "profiles.updated"
+            };
+            window.push_notification(t(self.lang(), key).to_string(), cx);
+        } else {
+            window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
+        }
+        self.editing_profile = None;
+        cx.notify();
+    }
+
     fn render_profiles(
         &self,
         lang: AppLanguage,
@@ -1975,11 +2040,20 @@ impl ChromaApp {
                                         &name,
                                         this.session.draft.clone(),
                                     ));
-                                    this.persist(config);
-                                    window.push_notification(
-                                        t(this.lang(), "toast.profileSaved").to_string(),
-                                        cx,
-                                    );
+                                    if this.persist(config) {
+                                        this.profile_name.update(cx, |state, cx| {
+                                            state.set_value("", window, cx);
+                                        });
+                                        window.push_notification(
+                                            t(this.lang(), "toast.profileSaved").to_string(),
+                                            cx,
+                                        );
+                                    } else {
+                                        window.push_notification(
+                                            t(this.lang(), "toast.error").to_string(),
+                                            cx,
+                                        );
+                                    }
                                     cx.notify();
                                 })),
                         ),
@@ -1991,6 +2065,7 @@ impl ChromaApp {
                     let builtin = is_builtin_profile(profile);
                     let active = active_id == id;
                     let name = localized_profile_name(&profile.id, &profile.name, lang);
+                    let avatar_name = name.clone();
                     let accent = profile_accent(&profile.accent, palette.accent);
                     let body = div()
                         .px_4()
@@ -2044,7 +2119,7 @@ impl ChromaApp {
                                                         .text_sm()
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(palette.text)
-                                                        .child(name),
+                                                        .child(avatar_name),
                                                 )
                                                 .when(active, |el| {
                                                     el.child(
@@ -2118,6 +2193,21 @@ impl ChromaApp {
                                             }
                                         })),
                                 )
+                                .when(!builtin, |el| {
+                                    el.child(
+                                        Button::new(SharedString::from(format!("edit-{id}")))
+                                            .small()
+                                            .ghost()
+                                            .icon(IconName::Pencil)
+                                            .label(t(lang, "profiles.edit"))
+                                            .on_click(cx.listener({
+                                                let id = id.clone();
+                                                move |this, _, window, cx| {
+                                                    this.begin_edit_profile(&id, window, cx);
+                                                }
+                                            })),
+                                    )
+                                })
                                 .child(
                                     Button::new(SharedString::from(format!("dup-{id}")))
                                         .small()
@@ -2158,6 +2248,11 @@ impl ChromaApp {
                                                 let mut config = this.state.config.clone();
                                                 if delete_custom_profile(&mut config.profiles, &id)
                                                 {
+                                                    if this.editing_profile.as_deref()
+                                                        == Some(id.as_str())
+                                                    {
+                                                        this.editing_profile = None;
+                                                    }
                                                     this.persist(config);
                                                     window.push_notification(
                                                         t(this.lang(), "toast.profileDeleted")
@@ -2170,6 +2265,7 @@ impl ChromaApp {
                                         })),
                                 ),
                         );
+                    let editing = self.editing_profile.as_deref() == Some(id.as_str());
                     div()
                         .w_full()
                         .min_w_0()
@@ -2183,6 +2279,112 @@ impl ChromaApp {
                         })
                         .overflow_hidden()
                         .child(body)
+                        .when(editing, |el| {
+                            let swatches =
+                                PROFILE_ACCENTS.iter().enumerate().map(|(index, hex)| {
+                                    let hex = (*hex).to_string();
+                                    let selected =
+                                        self.edit_profile_accent.eq_ignore_ascii_case(&hex);
+                                    let swatch = profile_accent(&hex, palette.accent);
+                                    div()
+                                        .id(SharedString::from(format!("edit-accent-{id}-{index}")))
+                                        .w(px(24.))
+                                        .h(px(24.))
+                                        .rounded_full()
+                                        .bg(swatch)
+                                        .border_2()
+                                        .border_color(if selected {
+                                            palette.text
+                                        } else {
+                                            palette.border
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.edit_profile_accent = hex.clone();
+                                            cx.notify();
+                                        }))
+                                        .into_any_element()
+                                });
+                            let save_id = id.clone();
+                            let draft_id = id.clone();
+                            let cancel_id = id.clone();
+                            let editing_id = id.clone();
+                            let current_id = id.clone();
+                            el.child(hairline(palette)).child(
+                                div()
+                                    .px_4()
+                                    .py_4()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .child(div().text_xs().text_color(palette.muted).child(tf(
+                                        lang,
+                                        "profiles.editing",
+                                        &[("name", name.clone())],
+                                    )))
+                                    .child(field_label(t(lang, "profiles.nameLabel"), palette))
+                                    .child(Input::new(&self.edit_profile_name).w_full())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .child(field_label(t(lang, "profiles.accent"), palette))
+                                            .child(
+                                                div().flex().flex_wrap().gap_2().children(swatches),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                Button::new(SharedString::from(format!(
+                                                    "save-edit-{editing_id}"
+                                                )))
+                                                .primary()
+                                                .small()
+                                                .icon(IconName::Save)
+                                                .label(t(lang, "profiles.saveChanges"))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.save_profile_edit(
+                                                            &save_id, false, window, cx,
+                                                        );
+                                                    },
+                                                )),
+                                            )
+                                            .child(
+                                                Button::new(SharedString::from(format!(
+                                                    "draft-edit-{current_id}"
+                                                )))
+                                                .small()
+                                                .icon(IconName::RefreshCw)
+                                                .label(t(lang, "profiles.update"))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.save_profile_edit(
+                                                            &draft_id, true, window, cx,
+                                                        );
+                                                    },
+                                                )),
+                                            )
+                                            .child(
+                                                Button::new(SharedString::from(format!(
+                                                    "cancel-edit-{cancel_id}"
+                                                )))
+                                                .small()
+                                                .ghost()
+                                                .label(t(lang, "profiles.cancel"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.cancel_edit_profile(cx);
+                                                })),
+                                            ),
+                                    ),
+                            )
+                        })
                 }),
             ))
     }

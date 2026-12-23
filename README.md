@@ -22,7 +22,7 @@ Version 0.5.0 replaces the previous Tauri / WebView / React stack with a single 
 - **RGB gain and live curve.** Per-channel gain from 50% to 120%, plus a GPU-painted transfer curve that uses the same math as the gamma engine.
 - **Live preview and apply.** Sliders and presets preview on the monitor immediately. Confirm saves the look; Discard restores the previous color.
 - **15-second safety revert.** Extreme settings open a keep-or-revert countdown so a bad look cannot leave the screen unreadable.
-- **Presets and custom profiles.** Built-in Neutral, Gaming / FPS, Night / Reading, and Cinema profiles, plus create, rename, duplicate, update, and delete for custom looks.
+- **Presets and custom profiles.** Built-in Neutral, Gaming / FPS, Night / Reading, and Cinema profiles, plus create, edit, rename, recolor, duplicate, update, and delete for custom looks. Every custom profile can be bound to a keyboard shortcut and appears in the tray menu.
 - **JSON import and export.** Back up profiles, monitor assignments, per-app rules, and the Day/Night schedule.
 - **Day/Night schedule.** Optional automatic switching, including overnight windows that wrap past midnight.
 - **System tray.** Quick profile switching, pause/resume, emergency reset, show/hide, and quit.
@@ -36,7 +36,7 @@ Download the latest Windows installer from GitHub Releases:
 
 **[ChromaShift latest release](https://github.com/pgonzaalez/chromashift/releases/latest)**
 
-The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.7.1_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, writes `GdiIcmGammaRange` when privileges allow, and does not require a separate runtime.
+The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.7.2_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, writes `GdiIcmGammaRange` when privileges allow, and does not require a separate runtime.
 
 ### Build from source
 

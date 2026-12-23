@@ -819,4 +819,40 @@ mod tests {
         assert_eq!(state.applied_adjustments.temperature, 4200);
         assert_hardware_ramp(&engine, &display, &warm());
     }
+
+    #[test]
+    fn custom_profile_can_be_bound_to_a_hotkey_and_activated_by_id() {
+        let _guard = lock_engine_tests();
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, _rx) = Engine::initialize_in(dir.path().to_path_buf()).unwrap();
+        let mut config = engine.snapshot().config;
+        let created = crate::profiles::create_custom_profile(
+            "Studio",
+            ColorAdjustments {
+                temperature: 5400,
+                brightness: 0.9,
+                ..ColorAdjustments::default()
+            },
+        );
+        let id = created.id.clone();
+        config.profiles.push(created);
+        config.hotkeys.push(crate::models::HotkeyBinding {
+            id: "hk-custom".into(),
+            accelerator: "Ctrl+Alt+5".into(),
+            action: crate::models::HotkeyAction::ActivateProfile {
+                profile_id: id.clone(),
+            },
+            enabled: true,
+        });
+        engine.save_config(config).unwrap();
+
+        let state = engine.apply_profile(&id).unwrap();
+        assert_eq!(state.active_profile_id, id);
+        assert_eq!(state.applied_adjustments.temperature, 5400);
+        assert!((state.applied_adjustments.brightness - 0.9).abs() < f32::EPSILON);
+        assert!(state.config.hotkeys.iter().any(|binding| matches!(
+            &binding.action,
+            crate::models::HotkeyAction::ActivateProfile { profile_id } if profile_id == &id
+        )));
+    }
 }
