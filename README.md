@@ -36,7 +36,7 @@ Download the latest Windows installer from GitHub Releases:
 
 **[ChromaShift latest release](https://github.com/pgonzaalez/chromashift/releases/latest)**
 
-The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.7.0_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, writes `GdiIcmGammaRange` when privileges allow, and does not require a separate runtime.
+The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.7.1_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, writes `GdiIcmGammaRange` when privileges allow, and does not require a separate runtime.
 
 ### Build from source
 
@@ -89,7 +89,7 @@ The Windows backend enumerates monitors, captures the original ramps, and writes
 
 **15-second auto-revert.** If an applied look is extreme (very low brightness, crushed contrast or gamma, extreme RGB gain, or a harsh color temperature), ChromaShift asks you to keep it. If you do nothing, the previous color returns after 15 seconds.
 
-The interface defaults to Spanish and can be switched to English. Dark and Light themes, launch on startup, and a GitHub Releases update check are in Settings.
+The interface defaults to Spanish and can be switched to English. Dark and Light themes, launch on startup, and automatic updates are in Settings. On launch ChromaShift checks GitHub Releases, downloads a newer installer in the background, and silently installs it before relaunching; no manual installer download is needed. The update check can be toggled off in Settings.
 
 ## License
 

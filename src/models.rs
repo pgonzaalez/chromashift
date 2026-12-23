@@ -238,6 +238,8 @@ pub struct Settings {
     pub restore_on_exit: bool,
     #[serde(default = "default_minimize_to_tray")]
     pub minimize_to_tray: bool,
+    #[serde(default = "default_auto_update")]
+    pub auto_update: bool,
     pub default_profile_id: String,
     #[serde(default)]
     pub language: AppLanguage,
@@ -256,6 +258,10 @@ fn default_minimize_to_tray() -> bool {
     true
 }
 
+fn default_auto_update() -> bool {
+    true
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -263,6 +269,7 @@ impl Default for Settings {
             start_with_windows: false,
             restore_on_exit: true,
             minimize_to_tray: true,
+            auto_update: true,
             default_profile_id: DEFAULT_PROFILE_ID.to_string(),
             language: AppLanguage::Es,
             theme: AppTheme::Dark,

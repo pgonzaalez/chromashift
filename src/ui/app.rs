@@ -14,7 +14,10 @@ use chromashift::profiles::{
 };
 use chromashift::session::{display_title, Session, View};
 use chromashift::tray::{TrayCommand, TrayService};
-use chromashift::updater::{fetch_latest_release, open_external_url, GithubUpdateCheck};
+use chromashift::updater::{
+    download_installer, fetch_latest_release, is_installed_build, is_installer_url_allowed,
+    launch_installer, open_external_url, staged_installer_path, GithubUpdateCheck,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -102,6 +105,13 @@ fn env_pixels(name: &str) -> Option<Pixels> {
         .map(px)
 }
 
+struct UpdateTaskResult {
+    check: GithubUpdateCheck,
+    installer: Option<std::path::PathBuf>,
+    install_requested: bool,
+    error: Option<String>,
+}
+
 struct SliderBank {
     brightness: Entity<SliderState>,
     contrast: Entity<SliderState>,
@@ -130,6 +140,9 @@ pub struct ChromaApp {
     foreground_rx: Receiver<chromashift::models::ForegroundApp>,
     update: Option<GithubUpdateCheck>,
     checking_update: bool,
+    installing_update: bool,
+    update_error: Option<String>,
+    update_rx: Option<Receiver<UpdateTaskResult>>,
     last_applied: Option<(ColorAdjustments, String)>,
     hidden_to_tray: bool,
     applied_theme: AppTheme,
@@ -200,6 +213,9 @@ impl ChromaApp {
             foreground_rx,
             update: None,
             checking_update: false,
+            installing_update: false,
+            update_error: None,
+            update_rx: None,
             last_applied,
             hidden_to_tray: false,
             applied_theme,
@@ -264,7 +280,9 @@ impl ChromaApp {
                 .timer(Duration::from_millis(1200))
                 .await;
             let _ = this.update(cx, |app, cx| {
-                app.check_updates(cx);
+                if app.state.config.settings.auto_update {
+                    app.start_update_check(true, cx);
+                }
             });
         })
         .detach();
@@ -290,6 +308,7 @@ impl ChromaApp {
         if self.preview_dirty {
             self.flush_preview(None, cx);
         }
+        self.poll_update_task(cx);
         self.refresh_from_engine();
         self.tray.refresh(&self.engine);
     }
@@ -537,12 +556,128 @@ impl ChromaApp {
     }
 
     fn check_updates(&mut self, cx: &mut Context<Self>) {
+        self.start_update_check(false, cx);
+    }
+
+    fn start_update_check(&mut self, auto_install: bool, cx: &mut Context<Self>) {
+        if self.checking_update || self.installing_update {
+            return;
+        }
         self.checking_update = true;
+        self.update_error = None;
         cx.notify();
-        let result = fetch_latest_release(APP_VERSION);
-        self.update = Some(result);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_rx = Some(rx);
+        let current = APP_VERSION.to_string();
+        let auto_install = auto_install && is_installed_build();
+        std::thread::spawn(move || {
+            let check = fetch_latest_release(&current);
+            let mut installer = None;
+            let mut error = None;
+            if auto_install && check.status == "available" {
+                let version = check
+                    .latest_version
+                    .clone()
+                    .unwrap_or_else(|| current.clone());
+                match check.download_url.as_deref() {
+                    Some(url) => {
+                        let dest = staged_installer_path(&version);
+                        match download_installer(url, &dest) {
+                            Ok(_) => installer = Some(dest),
+                            Err(err) => error = Some(err),
+                        }
+                    }
+                    None => error = Some("release has no installer asset".into()),
+                }
+            }
+            let _ = tx.send(UpdateTaskResult {
+                check,
+                installer,
+                install_requested: auto_install,
+                error,
+            });
+        });
+    }
+
+    fn start_update_install(&mut self, cx: &mut Context<Self>) {
+        if self.checking_update || self.installing_update {
+            return;
+        }
+        let Some(check) = self.update.clone() else {
+            return;
+        };
+        let Some(url) = check
+            .download_url
+            .clone()
+            .filter(|url| is_installer_url_allowed(url))
+        else {
+            if let Some(url) = check.release_url.as_deref() {
+                let _ = open_external_url(url);
+            }
+            return;
+        };
+        self.installing_update = true;
+        self.update_error = None;
+        cx.notify();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_rx = Some(rx);
+        let version = check.latest_version.clone().unwrap_or_default();
+        std::thread::spawn(move || {
+            let dest = staged_installer_path(&version);
+            let mut installer = None;
+            let mut error = None;
+            match download_installer(&url, &dest) {
+                Ok(_) => installer = Some(dest),
+                Err(err) => error = Some(err),
+            }
+            let _ = tx.send(UpdateTaskResult {
+                check,
+                installer,
+                install_requested: true,
+                error,
+            });
+        });
+    }
+
+    fn poll_update_task(&mut self, cx: &mut Context<Self>) {
+        let Some(rx) = &self.update_rx else {
+            return;
+        };
+        let Ok(result) = rx.try_recv() else {
+            return;
+        };
+        self.update_rx = None;
         self.checking_update = false;
+        self.update = Some(result.check);
+        self.update_error = result.error;
+        self.installing_update = false;
+        if result.install_requested {
+            if let Some(installer) = result.installer {
+                self.installing_update = true;
+                if let Err(err) = self.begin_install(&installer, cx) {
+                    self.installing_update = false;
+                    self.update_error = Some(err);
+                }
+            }
+        }
         cx.notify();
+    }
+
+    fn begin_install(
+        &mut self,
+        installer: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        chromashift::crashlog::log_startup(&format!(
+            "installing update from {}",
+            installer.display()
+        ));
+        if self.state.config.settings.restore_on_exit {
+            self.engine.restore_on_exit();
+        }
+        launch_installer(installer)?;
+        cx.quit();
+        Ok(())
     }
 
     fn lang(&self) -> AppLanguage {
@@ -2789,6 +2924,19 @@ impl ChromaApp {
                                 });
                             },
                         ))
+                        .child(toggle_row(
+                            t(lang, "settings.autoUpdateTitle"),
+                            t(lang, "settings.autoUpdateBody"),
+                            "auto-update",
+                            settings.auto_update,
+                            palette,
+                            cx,
+                            |this, checked, window, cx| {
+                                this.update_settings(window, cx, |settings| {
+                                    settings.auto_update = checked;
+                                });
+                            },
+                        ))
                         .child(hairline(palette))
                         .child(toggle_row(
                             t(lang, "settings.restoreTitle"),
@@ -2838,6 +2986,7 @@ impl ChromaApp {
                                         language_defaults.minimize_to_tray;
                                     config.settings.restore_on_exit =
                                         language_defaults.restore_on_exit;
+                                    config.settings.auto_update = language_defaults.auto_update;
                                     config.settings.auto_switch = false;
                                     if this.persist(config) {
                                         this.sync_theme(cx);
@@ -2963,42 +3112,26 @@ impl ChromaApp {
                                 } else {
                                     t(lang, "updates.check")
                                 })
-                                .on_click(cx.listener(|this, _, window, cx| {
+                                .on_click(cx.listener(|this, _, _, cx| {
                                     this.check_updates(cx);
-                                    let lang = this.lang();
-                                    let message = match this
-                                        .update
-                                        .as_ref()
-                                        .map(|check| check.status.as_str())
-                                    {
-                                        Some("available") => tf(
-                                            lang,
-                                            "updates.availableTitle",
-                                            &[
-                                                (
-                                                    "version",
-                                                    this.update
-                                                        .as_ref()
-                                                        .and_then(|check| {
-                                                            check.latest_version.clone()
-                                                        })
-                                                        .unwrap_or_default(),
-                                                ),
-                                                ("current", APP_VERSION.into()),
-                                            ],
-                                        ),
-                                        Some("current") => tf(
-                                            lang,
-                                            "updates.upToDate",
-                                            &[("version", APP_VERSION.into())],
-                                        ),
-                                        _ => t(lang, "updates.unavailable").to_string(),
-                                    };
-                                    window.push_notification(message, cx);
                                 })),
                         )
+                        .when(self.installing_update, |el| {
+                            el.child(div().text_sm().child(t(lang, "updates.installing")))
+                        })
                         .when_some(status, |el, check| {
-                            if check.status == "available" {
+                            if check.status == "available" && !self.installing_update {
+                                let can_install = cfg!(windows)
+                                    && check
+                                        .download_url
+                                        .as_deref()
+                                        .map(is_installer_url_allowed)
+                                        .unwrap_or(false);
+                                let label = if can_install {
+                                    t(lang, "updates.install")
+                                } else {
+                                    t(lang, "updates.download")
+                                };
                                 el.child(tf(
                                     lang,
                                     "updates.availableTitle",
@@ -3010,32 +3143,46 @@ impl ChromaApp {
                                         ("current", APP_VERSION.into()),
                                     ],
                                 ))
-                                .child(
-                                    Button::new("download-update")
-                                        .primary()
-                                        .icon(IconName::Download)
-                                        .label(t(lang, "updates.download"))
-                                        .on_click({
-                                            let url = check
-                                                .download_url
-                                                .clone()
-                                                .or(check.release_url.clone());
-                                            move |_, _, _| {
+                                .when(can_install, |el| {
+                                    el.child(
+                                        Button::new("install-update")
+                                            .primary()
+                                            .icon(IconName::Download)
+                                            .label(label.clone())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.start_update_install(cx);
+                                            })),
+                                    )
+                                })
+                                .when(!can_install, |el| {
+                                    let url =
+                                        check.download_url.clone().or(check.release_url.clone());
+                                    el.child(
+                                        Button::new("download-update")
+                                            .primary()
+                                            .icon(IconName::Download)
+                                            .label(label)
+                                            .on_click(move |_, _, _| {
                                                 if let Some(url) = url.as_deref() {
                                                     let _ = open_external_url(url);
                                                 }
-                                            }
-                                        }),
-                                )
+                                            }),
+                                    )
+                                })
                             } else if check.status == "current" {
                                 el.child(tf(
                                     lang,
                                     "updates.upToDate",
                                     &[("version", APP_VERSION.into())],
                                 ))
+                            } else if check.status == "available" {
+                                el
                             } else {
                                 el.child(t(lang, "updates.unavailable"))
                             }
+                        })
+                        .when_some(self.update_error.clone(), |el, error| {
+                            el.child(div().text_xs().text_color(palette.muted).child(error))
                         })
                 }),
             ))

@@ -233,6 +233,136 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
     }
 }
 
+pub fn is_installer_url_allowed(url: &str) -> bool {
+    let trimmed = url.trim();
+    is_allowed_external_url(trimmed)
+        && trimmed
+            .split(['?', '#'])
+            .next()
+            .map(|path| path.to_ascii_lowercase().ends_with(".exe"))
+            .unwrap_or(false)
+}
+
+pub fn staged_installer_path(version: &str) -> std::path::PathBuf {
+    let version = version.trim().trim_start_matches(['v', 'V']);
+    std::env::temp_dir().join(format!("ChromaShift_{version}_update_setup.exe"))
+}
+
+/// Download the release installer to `dest`, writing to a `.part` file first.
+pub fn download_installer(url: &str, dest: &std::path::Path) -> Result<u64, String> {
+    if !is_installer_url_allowed(url) {
+        return Err("unsupported download URL".into());
+    }
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(format!("ChromaShift/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|err| err.to_string())?;
+    let response = client.get(url).send().map_err(|err| err.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "download failed (HTTP {})",
+            response.status().as_u16()
+        ));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    let part = dest.with_extension("exe.part");
+    let mut file = std::fs::File::create(&part).map_err(|err| err.to_string())?;
+    let mut response = response;
+    let bytes = std::io::copy(&mut response, &mut file).map_err(|err| {
+        let _ = std::fs::remove_file(&part);
+        err.to_string()
+    })?;
+    drop(file);
+    if bytes < 100_000 {
+        let _ = std::fs::remove_file(&part);
+        return Err("downloaded installer is unexpectedly small".into());
+    }
+    if std::fs::rename(&part, dest).is_err() {
+        let _ = std::fs::remove_file(dest);
+        if let Err(err) = std::fs::rename(&part, dest) {
+            let _ = std::fs::remove_file(&part);
+            return Err(err.to_string());
+        }
+    }
+    Ok(bytes)
+}
+
+/// Launch the NSIS installer silently. Silent installs relaunch the app themselves.
+#[cfg(windows)]
+pub fn launch_installer(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new(path)
+        .arg("/S")
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+#[cfg(not(windows))]
+pub fn launch_installer(_path: &std::path::Path) -> Result<(), String> {
+    Err("in-app updates are only supported on Windows".into())
+}
+
+/// True when the running executable lives in the installer's install directory.
+/// Portable or development builds still get update checks, but never self-replace.
+#[cfg(windows)]
+pub fn is_installed_build() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(exe_dir) = exe.parent() else {
+        return false;
+    };
+    let exe_dir = normalize_dir(exe_dir);
+    if let Some(dir) = installed_dir_from_registry() {
+        if normalize_dir(&dir) == exe_dir {
+            return true;
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let fallback = std::path::PathBuf::from(local).join("ChromaShift");
+        if normalize_dir(&fallback) == exe_dir {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+pub fn is_installed_build() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn normalize_dir(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+#[cfg(windows)]
+fn installed_dir_from_registry() -> Option<std::path::PathBuf> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\ChromaShift")
+        .ok()?;
+    let dir: String = key.get_value("InstallDir").ok()?;
+    let trimmed = dir.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(std::path::PathBuf::from(trimmed))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +459,27 @@ mod tests {
         assert_eq!(classify_http_status(403), "rateLimit");
         assert_eq!(classify_http_status(429), "rateLimit");
         assert_eq!(classify_http_status(500), "offline");
+    }
+
+    #[test]
+    fn only_chromashift_installer_urls_are_downloadable() {
+        assert!(is_installer_url_allowed(
+            "https://github.com/pgonzaalez/chromashift/releases/download/v0.7.1/ChromaShift_0.7.1_x64-setup.exe"
+        ));
+        assert!(!is_installer_url_allowed(
+            "https://github.com/pgonzaalez/chromashift/releases/tag/v0.7.1"
+        ));
+        assert!(!is_installer_url_allowed(
+            "https://evil.example.com/ChromaShift_0.7.1_x64-setup.exe"
+        ));
+    }
+
+    #[test]
+    fn staged_installer_path_is_temp_and_versioned() {
+        let path = staged_installer_path("v0.7.2");
+        assert!(path.starts_with(std::env::temp_dir()));
+        let name = path.file_name().unwrap().to_string_lossy();
+        assert!(name.contains("0.7.2"));
+        assert!(name.ends_with(".exe"));
     }
 }
