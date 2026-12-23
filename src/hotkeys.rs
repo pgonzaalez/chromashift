@@ -313,7 +313,7 @@ impl HotkeyService {
         }
         self.registered.clear();
         for binding in bindings {
-            if binding.accelerator.trim().is_empty() {
+            if !binding.enabled || binding.accelerator.trim().is_empty() {
                 continue;
             }
             let hotkey = parse_hotkey(&binding.accelerator)?;
@@ -324,6 +324,10 @@ impl HotkeyService {
                 .insert(hotkey.id(), (hotkey, binding.action.clone()));
         }
         Ok(())
+    }
+
+    pub fn discard_pending(&self) {
+        while GlobalHotKeyEvent::receiver().try_recv().is_ok() {}
     }
 
     pub fn poll(&self, engine: &Engine) -> bool {

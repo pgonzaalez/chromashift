@@ -222,6 +222,12 @@ pub struct HotkeyBinding {
     pub id: String,
     pub accelerator: String,
     pub action: HotkeyAction,
+    #[serde(default = "default_hotkey_enabled")]
+    pub enabled: bool,
+}
+
+fn default_hotkey_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -380,6 +386,7 @@ impl Default for AppConfig {
                     id: "hk-reset".into(),
                     accelerator: "Ctrl+Alt+0".into(),
                     action: HotkeyAction::ResetDefault,
+                    enabled: true,
                 },
                 HotkeyBinding {
                     id: "hk-gaming".into(),
@@ -387,6 +394,7 @@ impl Default for AppConfig {
                     action: HotkeyAction::ActivateProfile {
                         profile_id: "gaming".into(),
                     },
+                    enabled: true,
                 },
                 HotkeyBinding {
                     id: "hk-night".into(),
@@ -394,6 +402,7 @@ impl Default for AppConfig {
                     action: HotkeyAction::ActivateProfile {
                         profile_id: "night".into(),
                     },
+                    enabled: true,
                 },
                 HotkeyBinding {
                     id: "hk-cinema".into(),
@@ -401,11 +410,13 @@ impl Default for AppConfig {
                     action: HotkeyAction::ActivateProfile {
                         profile_id: "cinema".into(),
                     },
+                    enabled: true,
                 },
                 HotkeyBinding {
                     id: "hk-toggle-auto".into(),
                     accelerator: "Ctrl+Alt+P".into(),
                     action: HotkeyAction::ToggleBypass,
+                    enabled: true,
                 },
             ],
             settings: Settings::default(),
@@ -671,3 +682,18 @@ pub struct RuntimeState {
 }
 
 pub type GammaRamp = [[u16; 256]; 3];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_hotkey_binding_defaults_to_enabled() {
+        let binding: HotkeyBinding = serde_json::from_str(
+            r#"{"id":"hk","accelerator":"Ctrl+Alt+1","action":{"type":"resetDefault"}}"#,
+        )
+        .unwrap();
+        assert!(binding.enabled);
+        assert_eq!(binding.action, HotkeyAction::ResetDefault);
+    }
+}

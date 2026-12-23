@@ -15,11 +15,14 @@ use chromashift::profiles::{
 use chromashift::session::{display_title, Session, View};
 use chromashift::tray::{TrayCommand, TrayService};
 use chromashift::updater::{fetch_latest_release, open_external_url, GithubUpdateCheck};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Input, InputState},
+    popover::{Popover, PopoverState},
     slider::{Slider, SliderEvent, SliderState},
-    Disableable, Sizable, WindowExt,
+    switch::Switch,
+    Disableable, Icon, Selectable, Sizable, WindowExt,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -39,7 +42,7 @@ pub fn run() {
     }
     chromashift::crashlog::log_startup("single-instance lock acquired");
     application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             apply_theme(AppTheme::Dark, cx);
@@ -120,6 +123,7 @@ pub struct ChromaApp {
     sliders: SliderBank,
     profile_name: Entity<InputState>,
     hotkeys: HotkeyService,
+    hotkeys_suspended: bool,
     recording_hotkey: Option<String>,
     focus_handle: FocusHandle,
     tray: TrayService,
@@ -159,7 +163,10 @@ impl ChromaApp {
         let sliders = SliderBank::from_adjustments(&session.draft, cx);
         let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre"));
         let mut hotkeys = HotkeyService::new();
-        let _ = hotkeys.sync(&state.config.hotkeys);
+        let hotkeys_suspended = session.view == View::Keys;
+        if !hotkeys_suspended {
+            let _ = hotkeys.sync(&state.config.hotkeys);
+        }
         let tray = TrayService::new(&engine);
         if state.config.settings.start_with_windows {
             let _ = apply_autostart(true);
@@ -186,6 +193,7 @@ impl ChromaApp {
             sliders,
             profile_name,
             hotkeys,
+            hotkeys_suspended,
             recording_hotkey: None,
             focus_handle: cx.focus_handle(),
             tray,
@@ -267,7 +275,10 @@ impl ChromaApp {
             let _ = self.engine.handle_foreground(foreground);
         }
         let _ = self.engine.tick_schedule();
-        if self.hotkeys.poll(&self.engine) {
+        self.update_hotkey_suspension();
+        if self.hotkeys_suspended {
+            self.hotkeys.discard_pending();
+        } else if self.hotkeys.poll(&self.engine) {
             self.refresh_from_engine();
         }
         for command in self.tray.poll() {
@@ -306,6 +317,19 @@ impl ChromaApp {
             }
         }
         self.refresh_from_engine();
+    }
+
+    fn update_hotkey_suspension(&mut self) {
+        let suspend = self.session.view == View::Keys;
+        if suspend == self.hotkeys_suspended {
+            return;
+        }
+        self.hotkeys_suspended = suspend;
+        if suspend {
+            let _ = self.hotkeys.sync(&[]);
+        } else {
+            let _ = self.hotkeys.sync(&self.state.config.hotkeys);
+        }
     }
 
     fn refresh_from_engine(&mut self) {
@@ -435,7 +459,11 @@ impl ChromaApp {
         match self.engine.save_config(config) {
             Ok(state) => {
                 let _ = apply_autostart(start);
-                let _ = self.hotkeys.sync(&state.config.hotkeys);
+                if self.hotkeys_suspended {
+                    let _ = self.hotkeys.sync(&[]);
+                } else {
+                    let _ = self.hotkeys.sync(&state.config.hotkeys);
+                }
                 self.state = state;
                 true
             }
@@ -719,7 +747,7 @@ impl ChromaApp {
             return;
         }
         if self.recording_hotkey.is_some() {
-            self.capture_hotkey(event, cx);
+            self.capture_hotkey(event, window, cx);
             return;
         }
         let key = event.keystroke.key.as_str();
@@ -757,18 +785,18 @@ impl ChromaApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let nav = [
-            (View::Color, "nav.color"),
-            (View::Profiles, "nav.profiles"),
-            (View::Keys, "nav.hotkeys"),
-            (View::Settings, "nav.settings"),
+            (View::Color, "nav.color", IconName::Palette),
+            (View::Profiles, "nav.profiles", IconName::Layers),
+            (View::Keys, "nav.hotkeys", IconName::Keyboard),
+            (View::Settings, "nav.settings", IconName::Settings),
         ];
         let dark = self.dark();
-        let nav_pad = if compact { px(8.) } else { px(12.) };
+        let nav_pad = if compact { px(9.) } else { px(12.) };
         div()
             .w_full()
             .min_w_0()
             .flex_shrink_0()
-            .h(px(54.))
+            .h(px(58.))
             .px_4()
             .bg(palette.sidebar)
             .border_b_1()
@@ -782,11 +810,11 @@ impl ChromaApp {
                     .items_center()
                     .gap_2()
                     .flex_shrink_0()
-                    .child(app_logo(22.))
+                    .child(app_logo(24.))
                     .when(show_wordmark, |el| {
                         el.child(
                             div()
-                                .text_sm()
+                                .text_base()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .whitespace_nowrap()
                                 .child("ChromaShift"),
@@ -800,14 +828,14 @@ impl ChromaApp {
                     .items_center()
                     .justify_center()
                     .gap_1()
-                    .h(px(34.))
-                    .p(px(3.))
+                    .h(px(38.))
+                    .p(px(4.))
                     .rounded_full()
                     .bg(palette.track)
                     .border_1()
                     .border_color(palette.border)
                     .flex_shrink_0()
-                    .children(nav.into_iter().map(|(view, key)| {
+                    .children(nav.into_iter().map(|(view, key, icon)| {
                         let active = self.session.view == view;
                         div()
                             .id(SharedString::from(format!("nav-{key}")))
@@ -816,6 +844,7 @@ impl ChromaApp {
                             .rounded_full()
                             .flex()
                             .items_center()
+                            .gap_1p5()
                             .cursor_pointer()
                             .whitespace_nowrap()
                             .bg(if active {
@@ -843,12 +872,18 @@ impl ChromaApp {
                                     style.bg(palette.hover).text_color(palette.text)
                                 }
                             })
+                            .child(Icon::new(icon).with_size(px(14.)).text_color(if active {
+                                palette.accent
+                            } else {
+                                palette.muted
+                            }))
                             .child(t(lang, key).to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.view = view;
                                 if view != View::Keys {
                                     this.recording_hotkey = None;
                                 }
+                                this.update_hotkey_suspension();
                                 cx.notify();
                             }))
                     })),
@@ -863,11 +898,12 @@ impl ChromaApp {
                     .child(
                         div()
                             .id("theme-toggle")
-                            .h(px(34.))
+                            .h(px(36.))
                             .px_3()
                             .rounded_full()
                             .flex()
                             .items_center()
+                            .gap_1p5()
                             .bg(palette.track)
                             .border_1()
                             .border_color(palette.border)
@@ -877,6 +913,11 @@ impl ChromaApp {
                             .text_color(palette.text)
                             .whitespace_nowrap()
                             .hover(|style| style.bg(palette.hover))
+                            .child(
+                                Icon::new(if dark { IconName::Sun } else { IconName::Moon })
+                                    .with_size(px(14.))
+                                    .text_color(palette.muted),
+                            )
                             .child(if dark {
                                 t(lang, "settings.light")
                             } else {
@@ -936,17 +977,64 @@ impl ChromaApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let draft = self.session.draft.clone();
+        let status_color = if self.state.bypass {
+            palette.danger
+        } else {
+            palette.accent
+        };
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_5()
             .w_full()
             .min_w_0()
-            .child(div().text_xs().text_color(palette.muted).child(format!(
-                "{} · {}",
-                t(lang, "app.active"),
-                active_label(&self.state, lang)
-            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .justify_between()
+                    .gap_4()
+                    .w_full()
+                    .child(page_header(
+                        t(lang, "color.title"),
+                        t(lang, "color.subtitle"),
+                        palette,
+                    ))
+                    .child(
+                        div()
+                            .h(px(30.))
+                            .px_3()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .bg(palette.accent_soft)
+                            .border_1()
+                            .border_color(status_color.opacity(0.35))
+                            .child(
+                                div()
+                                    .w(px(7.))
+                                    .h(px(7.))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(status_color),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(status_color)
+                                    .whitespace_nowrap()
+                                    .child(format!(
+                                        "{} · {}",
+                                        t(lang, "app.active"),
+                                        active_label(&self.state, lang)
+                                    )),
+                            ),
+                    ),
+            )
             .child(self.render_color_actions(lang, palette, cx))
             .child(section_block(
                 t(lang, "section.presets"),
@@ -957,7 +1045,7 @@ impl ChromaApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap_5()
                     .w_full()
                     .min_w_0()
                     .child(self.render_curve_card(lang, palette, draft.clone()))
@@ -970,7 +1058,7 @@ impl ChromaApp {
             } else {
                 div()
                     .flex()
-                    .gap_4()
+                    .gap_5()
                     .w_full()
                     .min_w_0()
                     .child(div().flex_1().min_w_0().child(self.render_curve_card(
@@ -1048,6 +1136,7 @@ impl ChromaApp {
                         Button::new("undo")
                             .small()
                             .ghost()
+                            .icon(IconName::Undo2)
                             .label(t(lang, "history.undo"))
                             .disabled(self.session.past.is_empty())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1060,6 +1149,7 @@ impl ChromaApp {
                         Button::new("redo")
                             .small()
                             .ghost()
+                            .icon(IconName::Redo2)
                             .label(t(lang, "history.redo"))
                             .disabled(self.session.future.is_empty())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1071,6 +1161,7 @@ impl ChromaApp {
                     .child(
                         Button::new("neutral")
                             .small()
+                            .icon(IconName::RotateCcw)
                             .label(t(lang, "color.resetNeutral"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.session.set_draft(ColorAdjustments::default());
@@ -1081,6 +1172,7 @@ impl ChromaApp {
                     .child(
                         Button::new("reset-all")
                             .small()
+                            .icon(IconName::Monitor)
                             .label(t(lang, "app.resetAll"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let _ = this.engine.reset_all_displays();
@@ -1095,6 +1187,11 @@ impl ChromaApp {
                     .child(
                         Button::new("bypass")
                             .small()
+                            .icon(if self.state.bypass {
+                                IconName::Play
+                            } else {
+                                IconName::Pause
+                            })
                             .label(if self.state.bypass {
                                 t(lang, "app.resume")
                             } else {
@@ -1152,9 +1249,12 @@ impl ChromaApp {
                         let title = display_title(display, index + 1, lang == AppLanguage::Es);
                         div()
                             .id(SharedString::from(format!("display-pill-{}", display.id)))
+                            .h(px(30.))
                             .px_3()
-                            .py_1()
                             .rounded_full()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
                             .cursor_pointer()
                             .bg(if selected {
                                 palette.accent_soft
@@ -1167,12 +1267,27 @@ impl ChromaApp {
                             } else {
                                 palette.border
                             })
-                            .text_sm()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(if selected {
                                 palette.accent
                             } else {
                                 palette.text
                             })
+                            .hover(|style| {
+                                if selected {
+                                    style.bg(palette.accent_soft)
+                                } else {
+                                    style.bg(palette.hover)
+                                }
+                            })
+                            .child(Icon::new(IconName::Monitor).with_size(px(13.)).text_color(
+                                if selected {
+                                    palette.accent
+                                } else {
+                                    palette.muted
+                                },
+                            ))
                             .child(title)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.select_display(&this.state, &id);
@@ -1222,6 +1337,7 @@ impl ChromaApp {
                 rgb(0xBF5AF2),
             ),
         ];
+        let draft = self.session.draft.clone();
         div()
             .flex()
             .flex_wrap()
@@ -1229,32 +1345,63 @@ impl ChromaApp {
             .w_full()
             .min_w_0()
             .children(presets.into_iter().map(|(key, adjustments, color)| {
+                let selected = adjustments == draft;
                 div()
                     .id(SharedString::from(format!("preset-{key}")))
                     .flex_1()
                     .min_w(px(140.))
                     .p_3()
-                    .rounded(px(16.))
-                    .bg(palette.card)
+                    .rounded(px(14.))
+                    .bg(if selected {
+                        palette.accent_soft
+                    } else {
+                        palette.card
+                    })
                     .border_1()
-                    .border_color(palette.border)
+                    .border_color(if selected {
+                        palette.accent.opacity(0.5)
+                    } else {
+                        palette.border
+                    })
                     .cursor_pointer()
-                    .hover(|style| style.bg(palette.accent_soft))
+                    .hover(move |style| {
+                        style
+                            .bg(palette.accent_soft)
+                            .border_color(palette.accent.opacity(0.5))
+                    })
                     .whitespace_nowrap()
-                    .child(div().h(px(8.)).w_full().rounded_full().bg(color).mb_3())
+                    .child(div().h(px(6.)).w_full().rounded_full().bg(color).mb_3())
                     .child(
                         div()
                             .flex()
                             .items_center()
+                            .justify_between()
                             .gap_2()
-                            .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(color))
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(palette.text)
-                                    .child(t(lang, key).to_string()),
-                            ),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(color))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(if selected {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_color(palette.text)
+                                            .child(t(lang, key).to_string()),
+                                    ),
+                            )
+                            .when(selected, |el| {
+                                el.child(
+                                    Icon::new(IconName::Check)
+                                        .with_size(px(14.))
+                                        .text_color(palette.accent),
+                                )
+                            }),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.session.set_draft(adjustments.clone());
@@ -1441,6 +1588,7 @@ impl ChromaApp {
             .child(
                 Button::new("resume-bypass")
                     .small()
+                    .icon(IconName::Play)
                     .label(t(lang, "bypass.resume"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         match this.engine.set_bypass(false) {
@@ -1505,6 +1653,7 @@ impl ChromaApp {
                             .flex_shrink_0()
                             .child(
                                 Button::new("discard")
+                                    .icon(IconName::Undo2)
                                     .label(t(lang, "pending.discard"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.discard_draft(window, cx);
@@ -1514,6 +1663,7 @@ impl ChromaApp {
                             .child(
                                 Button::new("confirm")
                                     .primary()
+                                    .icon(IconName::Check)
                                     .label(t(lang, "pending.confirm"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.confirm_draft(window, cx);
@@ -1580,6 +1730,7 @@ impl ChromaApp {
                             .gap_2()
                             .child(
                                 Button::new("revert")
+                                    .icon(IconName::RotateCcw)
                                     .label(t(lang, "safety.revert"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.revert_safety();
@@ -1593,6 +1744,7 @@ impl ChromaApp {
                             .child(
                                 Button::new("keep")
                                     .primary()
+                                    .icon(IconName::Check)
                                     .label(t(lang, "safety.keep"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.session.keep_safety();
@@ -1613,45 +1765,99 @@ impl ChromaApp {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let active_id = self.state.active_profile_id.clone();
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_5()
             .w_full()
             .min_w_0()
             .child(
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap_2()
-                    .items_center()
-                    .child(Input::new(&self.profile_name).w(px(240.)).max_w_full())
+                    .items_start()
+                    .justify_between()
+                    .gap_4()
+                    .w_full()
+                    .child(page_header(
+                        t(lang, "profiles.title"),
+                        t(lang, "profiles.subtitle"),
+                        palette,
+                    ))
                     .child(
-                        Button::new("save-profile")
-                            .primary()
-                            .label(t(lang, "profiles.saveCurrent"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let name = this.profile_name.read(cx).value().to_string();
-                                let mut config = this.state.config.clone();
-                                config
-                                    .profiles
-                                    .push(create_custom_profile(&name, this.session.draft.clone()));
-                                this.persist(config);
-                                window.push_notification(
-                                    t(this.lang(), "toast.profileSaved").to_string(),
-                                    cx,
-                                );
-                                cx.notify();
-                            })),
+                        div()
+                            .h(px(30.))
+                            .px_3()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .bg(palette.track)
+                            .border_1()
+                            .border_color(palette.border)
+                            .child(
+                                Icon::new(IconName::Layers)
+                                    .with_size(px(13.))
+                                    .text_color(palette.muted),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.muted)
+                                    .child(self.state.config.profiles.len().to_string()),
+                            ),
                     ),
             )
-            .children(self.state.config.profiles.iter().map(|profile| {
-                let id = profile.id.clone();
-                let builtin = is_builtin_profile(profile);
-                let name = localized_profile_name(&profile.id, &profile.name, lang);
+            .child(section_block(
+                t(lang, "profiles.saveCurrent"),
+                palette,
                 grouped_card(
                     palette,
                     div()
+                        .p_4()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(220.))
+                                .child(Input::new(&self.profile_name).w_full()),
+                        )
+                        .child(
+                            Button::new("save-profile")
+                                .primary()
+                                .icon(IconName::Save)
+                                .label(t(lang, "profiles.save"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let name = this.profile_name.read(cx).value().to_string();
+                                    let mut config = this.state.config.clone();
+                                    config.profiles.push(create_custom_profile(
+                                        &name,
+                                        this.session.draft.clone(),
+                                    ));
+                                    this.persist(config);
+                                    window.push_notification(
+                                        t(this.lang(), "toast.profileSaved").to_string(),
+                                        cx,
+                                    );
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+            ))
+            .child(div().flex().flex_col().gap_3().w_full().min_w_0().children(
+                self.state.config.profiles.iter().map(|profile| {
+                    let id = profile.id.clone();
+                    let builtin = is_builtin_profile(profile);
+                    let active = active_id == id;
+                    let name = localized_profile_name(&profile.id, &profile.name, lang);
+                    let accent = profile_accent(&profile.accent, palette.accent);
+                    let body = div()
                         .px_4()
                         .py_3()
                         .flex()
@@ -1661,30 +1867,95 @@ impl ChromaApp {
                         .gap_3()
                         .child(
                             div()
-                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .flex_1()
+                                .min_w(px(180.))
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(palette.text)
-                                        .child(name),
+                                        .w(px(36.))
+                                        .h(px(36.))
+                                        .rounded(px(10.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .flex_shrink_0()
+                                        .bg(accent.opacity(0.16))
+                                        .border_1()
+                                        .border_color(accent.opacity(0.32))
+                                        .child(
+                                            Icon::new(IconName::Palette)
+                                                .with_size(px(17.))
+                                                .text_color(accent),
+                                        ),
                                 )
-                                .child(div().text_xs().text_color(palette.muted).child(
-                                    if builtin {
-                                        t(lang, "profiles.builtin")
-                                    } else {
-                                        t(lang, "profiles.custom")
-                                    },
-                                )),
+                                .child(
+                                    div()
+                                        .min_w(px(0.))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .min_w(px(0.))
+                                                .child(
+                                                    div()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(palette.text)
+                                                        .child(name),
+                                                )
+                                                .when(active, |el| {
+                                                    el.child(
+                                                        div()
+                                                            .h(px(20.))
+                                                            .px_2()
+                                                            .rounded_full()
+                                                            .flex()
+                                                            .items_center()
+                                                            .flex_shrink_0()
+                                                            .bg(palette.accent_soft)
+                                                            .border_1()
+                                                            .border_color(
+                                                                palette.accent.opacity(0.35),
+                                                            )
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(palette.accent)
+                                                            .child(t(lang, "profiles.live")),
+                                                    )
+                                                }),
+                                        )
+                                        .child(div().text_xs().text_color(palette.muted).child(
+                                            if builtin {
+                                                t(lang, "profiles.builtin")
+                                            } else {
+                                                t(lang, "profiles.custom")
+                                            },
+                                        )),
+                                ),
                         )
                         .child(
                             div()
                                 .flex()
                                 .flex_wrap()
+                                .items_center()
                                 .gap_2()
                                 .child(
                                     Button::new(SharedString::from(format!("apply-{id}")))
                                         .small()
+                                        .when(!active, |button| button.primary())
+                                        .icon(if active {
+                                            IconName::Check
+                                        } else {
+                                            IconName::Play
+                                        })
                                         .label(t(lang, "profiles.activate"))
                                         .on_click(cx.listener({
                                             let id = id.clone();
@@ -1715,6 +1986,8 @@ impl ChromaApp {
                                 .child(
                                     Button::new(SharedString::from(format!("dup-{id}")))
                                         .small()
+                                        .ghost()
+                                        .icon(IconName::Copy)
                                         .label(t(lang, "profiles.duplicate"))
                                         .on_click(cx.listener({
                                             let id = id.clone();
@@ -1740,6 +2013,8 @@ impl ChromaApp {
                                 .child(
                                     Button::new(SharedString::from(format!("del-{id}")))
                                         .small()
+                                        .ghost()
+                                        .icon(IconName::Trash)
                                         .label(t(lang, "profiles.delete"))
                                         .disabled(builtin)
                                         .on_click(cx.listener({
@@ -1759,12 +2034,30 @@ impl ChromaApp {
                                             }
                                         })),
                                 ),
-                        ),
-                )
-            }))
+                        );
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .rounded(px(14.))
+                        .bg(palette.card)
+                        .border_1()
+                        .border_color(if active {
+                            palette.accent.opacity(0.5)
+                        } else {
+                            palette.border
+                        })
+                        .overflow_hidden()
+                        .child(body)
+                }),
+            ))
     }
 
-    fn capture_hotkey(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn capture_hotkey(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(binding_id) = self.recording_hotkey.clone() else {
             return;
         };
@@ -1784,6 +2077,7 @@ impl ChromaApp {
             binding.id != binding_id && binding.accelerator.eq_ignore_ascii_case(&accelerator)
         });
         if duplicate {
+            window.push_notification(t(self.lang(), "hotkeys.duplicate").to_string(), cx);
             return;
         }
         let mut config = self.state.config.clone();
@@ -1793,9 +2087,92 @@ impl ChromaApp {
             .find(|binding| binding.id == binding_id)
         {
             binding.accelerator = accelerator;
+            binding.enabled = true;
         }
-        self.persist(config);
+        if self.persist(config) {
+            window.push_notification(t(self.lang(), "hotkeys.saved").to_string(), cx);
+        } else {
+            window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
+        }
         self.recording_hotkey = None;
+        cx.notify();
+    }
+
+    fn add_hotkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = format!("hk-{}", uuid::Uuid::new_v4());
+        let action = hotkey_action_choices(self.lang(), &self.state.config.profiles)
+            .into_iter()
+            .map(|(action, _, _)| action)
+            .find(|candidate| {
+                !self
+                    .state
+                    .config
+                    .hotkeys
+                    .iter()
+                    .any(|binding| &binding.action == candidate)
+            })
+            .unwrap_or(HotkeyAction::ResetDefault);
+        let mut config = self.state.config.clone();
+        config.hotkeys.push(HotkeyBinding {
+            id: id.clone(),
+            accelerator: String::new(),
+            action,
+            enabled: true,
+        });
+        if !self.persist(config) {
+            window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
+        }
+        self.recording_hotkey = Some(id);
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn remove_hotkey(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut config = self.state.config.clone();
+        let before = config.hotkeys.len();
+        config.hotkeys.retain(|binding| binding.id != id);
+        if config.hotkeys.len() == before {
+            return;
+        }
+        if self.recording_hotkey.as_deref() == Some(id) {
+            self.recording_hotkey = None;
+        }
+        if !self.persist(config) {
+            window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
+        }
+        cx.notify();
+    }
+
+    fn set_hotkey_action(&mut self, id: &str, action: HotkeyAction, cx: &mut Context<Self>) {
+        let mut config = self.state.config.clone();
+        if let Some(binding) = config.hotkeys.iter_mut().find(|item| item.id == id) {
+            if binding.action == action {
+                return;
+            }
+            binding.action = action;
+        } else {
+            return;
+        }
+        let _ = self.persist(config);
+        cx.notify();
+    }
+
+    fn set_hotkey_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut config = self.state.config.clone();
+        if let Some(binding) = config.hotkeys.iter_mut().find(|item| item.id == id) {
+            binding.enabled = enabled;
+        } else {
+            return;
+        }
+        if !self.persist(config) {
+            window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
+        }
         cx.notify();
     }
 
@@ -1805,257 +2182,464 @@ impl ChromaApp {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let app = cx.weak_entity();
+        let bindings = self.state.config.hotkeys.clone();
+        let actions = hotkey_action_choices(lang, &self.state.config.profiles);
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_5()
             .w_full()
             .min_w_0()
             .child(
                 div()
                     .flex()
                     .flex_wrap()
-                    .items_center()
+                    .items_start()
                     .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .child(section_title(t(lang, "hotkeys.title"), palette.text))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(palette.muted)
-                                    .whitespace_normal()
-                                    .child(t(lang, "hotkeys.subtitle")),
-                            ),
-                    )
+                    .gap_4()
+                    .w_full()
+                    .child(page_header(
+                        t(lang, "hotkeys.title"),
+                        t(lang, "hotkeys.subtitle"),
+                        palette,
+                    ))
                     .child(
                         Button::new("add-hotkey")
                             .primary()
-                            .h(px(34.))
+                            .icon(IconName::Plus)
+                            .h(px(38.))
+                            .px_4()
+                            .rounded(px(10.))
                             .label(t(lang, "hotkeys.add"))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                let id = format!("hk-{}", uuid::Uuid::new_v4());
-                                let mut config = this.state.config.clone();
-                                config.hotkeys.push(HotkeyBinding {
-                                    id: id.clone(),
-                                    accelerator: String::new(),
-                                    action: HotkeyAction::ResetDefault,
-                                });
-                                this.persist(config);
-                                this.recording_hotkey = Some(id);
-                                window.focus(&this.focus_handle, cx);
-                                cx.notify();
+                                this.add_hotkey(window, cx);
                             })),
                     ),
             )
-            .child(grouped_card(
-                palette,
+            .child(
                 div()
-                    .p_4()
-                    .child(section_title(t(lang, "shortcuts.title"), palette.text))
+                    .w_full()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .bg(palette.accent_soft)
+                    .border_1()
+                    .border_color(palette.accent.opacity(0.4))
+                    .child(
+                        Icon::new(IconName::Info)
+                            .with_size(px(18.))
+                            .text_color(palette.accent),
+                    )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(palette.muted)
+                            .text_color(palette.text)
                             .whitespace_normal()
-                            .child(t(lang, "shortcuts.hint")),
-                    )
-                    .child(
-                        div()
-                            .mt_2()
-                            .text_sm()
-                            .child(format!("Ctrl+Z  ·  {}", t(lang, "shortcuts.undo"))),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(format!("Ctrl+Y  ·  {}", t(lang, "shortcuts.redo"))),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(format!("Enter  ·  {}", t(lang, "shortcuts.confirm"))),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(format!("Esc  ·  {}", t(lang, "shortcuts.discard"))),
+                            .child(t(lang, "hotkeys.disabledBanner")),
                     ),
-            ))
-            .children(self.state.config.hotkeys.iter().map(|binding| {
-                let id = binding.id.clone();
-                let recording = self.recording_hotkey.as_deref() == Some(id.as_str());
-                grouped_card(
-                    palette,
-                    div()
-                        .px_4()
-                        .py_3()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(
+            )
+            .child(
+                div()
+                    .w_full()
+                    .rounded(px(14.))
+                    .bg(palette.card)
+                    .border_1()
+                    .border_color(palette.border)
+                    .overflow_hidden()
+                    .when(bindings.is_empty(), |el| {
+                        el.child(
                             div()
+                                .w_full()
+                                .px_6()
+                                .py_8()
                                 .flex()
-                                .flex_wrap()
+                                .flex_col()
                                 .items_center()
-                                .justify_between()
-                                .gap_2()
+                                .gap_3()
                                 .child(
                                     div()
-                                        .id(SharedString::from(format!("hk-action-{id}")))
-                                        .h(px(34.))
-                                        .px_3()
-                                        .rounded_full()
+                                        .w(px(46.))
+                                        .h(px(46.))
+                                        .rounded(px(12.))
+                                        .bg(palette.track)
                                         .flex()
                                         .items_center()
-                                        .bg(palette.track)
-                                        .border_1()
-                                        .border_color(palette.border)
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .hover(|style| style.bg(palette.hover))
-                                        .child(hotkey_label(binding, lang, &self.state))
-                                        .on_click(cx.listener({
-                                            let id = id.clone();
-                                            move |this, _, _, cx| {
-                                                let mut config = this.state.config.clone();
-                                                if let Some(binding) = config
-                                                    .hotkeys
-                                                    .iter_mut()
-                                                    .find(|item| item.id == id)
-                                                {
-                                                    binding.action = next_hotkey_action(
-                                                        &binding.action,
-                                                        &config.profiles,
-                                                    );
-                                                }
-                                                this.persist(config);
-                                                cx.notify();
-                                            }
-                                        })),
+                                        .justify_center()
+                                        .child(
+                                            Icon::new(IconName::Keyboard)
+                                                .with_size(px(22.))
+                                                .text_color(palette.muted),
+                                        ),
                                 )
                                 .child(
-                                    Button::new(SharedString::from(format!("hk-del-{id}")))
-                                        .small()
-                                        .label(t(lang, "hotkeys.delete"))
-                                        .on_click(cx.listener({
-                                            let id = id.clone();
-                                            move |this, _, _, cx| {
-                                                let mut config = this.state.config.clone();
-                                                config.hotkeys.retain(|item| item.id != id);
-                                                if this.recording_hotkey.as_deref()
-                                                    == Some(id.as_str())
-                                                {
-                                                    this.recording_hotkey = None;
-                                                }
-                                                this.persist(config);
-                                                cx.notify();
-                                            }
-                                        })),
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(t(lang, "hotkeys.emptyTitle")),
+                                )
+                                .child(
+                                    div()
+                                        .max_w(px(360.))
+                                        .text_xs()
+                                        .text_color(palette.muted)
+                                        .whitespace_normal()
+                                        .text_center()
+                                        .child(t(lang, "hotkeys.emptyBody")),
                                 ),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("hk-record-{id}")))
-                                        .min_h(px(34.))
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_lg()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .flex_1()
-                                        .min_w(px(180.))
-                                        .cursor_pointer()
-                                        .bg(palette.canvas)
-                                        .border_1()
-                                        .border_color(if recording {
-                                            palette.danger
-                                        } else {
-                                            palette.border
-                                        })
-                                        .when(recording, |el| {
-                                            el.child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(palette.danger)
-                                                    .child(t(lang, "hotkeys.recording")),
-                                            )
-                                        })
-                                        .when(!recording, |el| {
-                                            if binding.accelerator.trim().is_empty() {
-                                                el.child(
-                                                    div()
-                                                        .text_sm()
-                                                        .text_color(palette.muted)
-                                                        .child(t(lang, "hotkeys.none")),
-                                                )
-                                            } else {
-                                                el.children(
-                                                    keycap_labels(&binding.accelerator)
-                                                        .into_iter()
-                                                        .enumerate()
-                                                        .flat_map(|(index, label)| {
-                                                            let mut parts = Vec::new();
-                                                            if index > 0 {
-                                                                parts.push(
-                                                                    div()
-                                                                        .text_xs()
-                                                                        .text_color(palette.muted)
-                                                                        .child("+")
-                                                                        .into_any_element(),
-                                                                );
-                                                            }
-                                                            parts.push(keycap(label, palette));
-                                                            parts
-                                                        }),
-                                                )
-                                            }
-                                        })
-                                        .on_click(cx.listener({
-                                            let id = id.clone();
-                                            move |this, _, window, cx| {
-                                                this.recording_hotkey = Some(id.clone());
-                                                window.focus(&this.focus_handle, cx);
-                                                cx.notify();
-                                            }
-                                        })),
-                                )
-                                .child(if recording {
-                                    Button::new(SharedString::from(format!("hk-stop-{id}")))
-                                        .h(px(34.))
-                                        .label(t(lang, "hotkeys.stop"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.recording_hotkey = None;
-                                            cx.notify();
-                                        }))
-                                        .into_any_element()
+                    })
+                    .children(bindings.iter().enumerate().flat_map(|(index, binding)| {
+                        let mut elements: Vec<AnyElement> = Vec::new();
+                        if index > 0 {
+                            elements.push(
+                                div()
+                                    .w_full()
+                                    .h(px(1.))
+                                    .bg(palette.hairline)
+                                    .into_any_element(),
+                            );
+                        }
+                        elements.push(
+                            self.render_hotkey_row(
+                                lang,
+                                palette,
+                                binding,
+                                actions.clone(),
+                                app.clone(),
+                                cx,
+                            )
+                            .into_any_element(),
+                        );
+                        elements
+                    })),
+            )
+    }
+
+    fn render_hotkey_row(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        binding: &HotkeyBinding,
+        actions: Vec<(HotkeyAction, String, String)>,
+        app: WeakEntity<Self>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let id = binding.id.clone();
+        let recording = self.recording_hotkey.as_deref() == Some(id.as_str());
+        let current_action = binding.action.clone();
+        let action_label = hotkey_action_label(&binding.action, lang, &self.state);
+        let action_hint = hotkey_action_hint(&binding.action, lang, &self.state);
+        let actions_for_menu = actions;
+        let app_for_menu = app;
+        let id_for_menu = id.clone();
+        let trigger = Popover::new(SharedString::from(format!("hotkey-action-menu-{id}")))
+            .anchor(Anchor::TopLeft)
+            .offset(px(4.))
+            .appearance(false)
+            .overlay_closable(true)
+            .trigger_style(StyleRefinement::default().w_full())
+            .trigger(HotkeySelectTrigger {
+                id: SharedString::from(format!("hk-action-{id}")),
+                label: action_label,
+                palette,
+                is_open: false,
+            })
+            .content(move |_state, _window, cx| {
+                let current_action = current_action.clone();
+                let binding_id = id_for_menu.clone();
+                let actions = actions_for_menu.clone();
+                let app = app_for_menu.clone();
+                div()
+                    .w(px(300.))
+                    .p_1()
+                    .rounded(px(10.))
+                    .bg(palette.sidebar)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .children(actions.into_iter().map(move |(action, label, hint)| {
+                        let selected = action == current_action;
+                        let action_for_click = action.clone();
+                        let binding_for_click = binding_id.clone();
+                        let app = app.clone();
+                        let action_key = hotkey_action_key(&action);
+                        div()
+                            .id(SharedString::from(format!(
+                                "hk-opt-{}-{action_key}",
+                                binding_id
+                            )))
+                            .px_3()
+                            .py_2()
+                            .rounded(px(7.))
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .cursor_pointer()
+                            .when(selected, |el| el.bg(palette.accent_soft))
+                            .hover(move |style| {
+                                if selected {
+                                    style.bg(palette.accent_soft)
                                 } else {
-                                    Button::new(SharedString::from(format!("hk-start-{id}")))
-                                        .h(px(34.))
-                                        .label(t(lang, "hotkeys.record"))
-                                        .on_click(cx.listener({
-                                            let id = id.clone();
-                                            move |this, _, window, cx| {
-                                                this.recording_hotkey = Some(id.clone());
-                                                window.focus(&this.focus_handle, cx);
-                                                cx.notify();
-                                            }
-                                        }))
-                                        .into_any_element()
-                                }),
-                        ),
-                )
-            }))
+                                    style.bg(palette.hover)
+                                }
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .font_weight(if selected {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_color(if selected {
+                                                palette.accent
+                                            } else {
+                                                palette.text
+                                            })
+                                            .child(label),
+                                    )
+                                    .when(selected, |el| {
+                                        el.child(
+                                            Icon::new(IconName::Check)
+                                                .with_size(px(14.))
+                                                .text_color(palette.accent),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.muted)
+                                    .whitespace_normal()
+                                    .child(hint),
+                            )
+                            .on_click(cx.listener(
+                                move |popover: &mut PopoverState, _, window, cx| {
+                                    let _ = app.update(cx, |this, cx| {
+                                        this.set_hotkey_action(
+                                            &binding_for_click,
+                                            action_for_click.clone(),
+                                            cx,
+                                        );
+                                    });
+                                    popover.dismiss(window, cx);
+                                },
+                            ))
+                    }))
+            });
+
+        let keybind_box = {
+            let record_id = SharedString::from(format!("hk-record-{id}"));
+            let start_id = SharedString::from(format!("hk-start-{id}"));
+            let stop_id = SharedString::from(format!("hk-stop-{id}"));
+            let display = if binding.accelerator.trim().is_empty() {
+                div()
+                    .text_xs()
+                    .text_color(palette.muted)
+                    .whitespace_nowrap()
+                    .child(t(lang, "hotkeys.none"))
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .children(
+                        keycap_labels(&binding.accelerator)
+                            .into_iter()
+                            .enumerate()
+                            .flat_map(|(index, label)| {
+                                let mut parts = Vec::new();
+                                if index > 0 {
+                                    parts.push(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_xs()
+                                            .text_color(palette.muted)
+                                            .child("+")
+                                            .into_any_element(),
+                                    );
+                                }
+                                parts.push(keycap(label, palette));
+                                parts
+                            }),
+                    )
+                    .into_any_element()
+            };
+            let action_label = if binding.accelerator.trim().is_empty() {
+                t(lang, "hotkeys.record")
+            } else {
+                t(lang, "hotkeys.edit")
+            };
+            div()
+                .id(record_id)
+                .w_full()
+                .h(px(38.))
+                .px_1p5()
+                .rounded(px(8.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .bg(palette.canvas)
+                .border_1()
+                .border_color(if recording {
+                    palette.accent
+                } else {
+                    palette.border
+                })
+                .when(recording, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .w(px(7.))
+                                    .h(px(7.))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(palette.accent),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.accent)
+                                    .child(t(lang, "hotkeys.recording")),
+                            ),
+                    )
+                    .child(chip_button(
+                        stop_id,
+                        t(lang, "hotkeys.stop"),
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.recording_hotkey = None;
+                            cx.notify();
+                        }),
+                    ))
+                })
+                .when(!recording, |el| {
+                    let record_id = binding.id.clone();
+                    el.child(display).child(chip_button(
+                        start_id,
+                        action_label,
+                        palette,
+                        cx.listener(move |this, _, window, cx| {
+                            this.recording_hotkey = Some(record_id.clone());
+                            window.focus(&this.focus_handle, cx);
+                            cx.notify();
+                        }),
+                    ))
+                })
+        };
+
+        let enabled_id = SharedString::from(format!("hk-enabled-{id}"));
+        let delete_id = SharedString::from(format!("hk-del-{id}"));
+        let delete_binding = id.clone();
+        let enabled_binding = id.clone();
+        div()
+            .w_full()
+            .px_5()
+            .py_4()
+            .flex()
+            .items_start()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .child(field_label(t(lang, "hotkeys.actionLabel"), palette))
+                    .child(trigger)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .whitespace_normal()
+                            .child(action_hint),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .flex_1()
+                    .min_w(px(230.))
+                    .child(field_label(t(lang, "hotkeys.keybindLabel"), palette))
+                    .child(keybind_box)
+                    .when(recording, |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.muted)
+                                .whitespace_normal()
+                                .child(t(lang, "hotkeys.recordingHint")),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pt(px(24.))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .id(delete_id)
+                            .w(px(32.))
+                            .h(px(32.))
+                            .rounded(px(8.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(palette.muted)
+                            .hover(|style| {
+                                style
+                                    .bg(palette.danger.opacity(0.16))
+                                    .text_color(palette.danger)
+                            })
+                            .child(Icon::new(IconName::Trash).with_size(px(16.)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.remove_hotkey(&delete_binding, window, cx);
+                            })),
+                    )
+                    .child(
+                        Switch::new(enabled_id)
+                            .checked(binding.enabled)
+                            .large()
+                            .accessibility_label(t(lang, "hotkeys.enabled"))
+                            .on_change(cx.listener(move |this, checked: &bool, window, cx| {
+                                this.set_hotkey_enabled(&enabled_binding, *checked, window, cx);
+                            })),
+                    ),
+            )
     }
 
     fn render_settings(
@@ -2068,35 +2652,49 @@ impl ChromaApp {
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_5()
             .w_full()
             .min_w_0()
-            .child(grouped_card(
-                palette,
+            .child(
                 div()
-                    .p_4()
                     .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(app_logo(48.))
+                    .flex_wrap()
+                    .items_start()
+                    .justify_between()
+                    .gap_4()
+                    .w_full()
+                    .child(page_header(
+                        t(lang, "settings.title"),
+                        t(lang, "settings.subtitle"),
+                        palette,
+                    ))
                     .child(
                         div()
+                            .h(px(32.))
+                            .px_3()
+                            .rounded_full()
                             .flex()
-                            .flex_col()
-                            .gap_1()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .bg(palette.track)
+                            .border_1()
+                            .border_color(palette.border)
+                            .child(app_logo(18.))
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(t(lang, "app.name")),
-                            )
-                            .child(div().text_xs().text_color(palette.muted).child(tf(
-                                lang,
-                                "app.version",
-                                &[("version", APP_VERSION.into())],
-                            ))),
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.muted)
+                                    .whitespace_nowrap()
+                                    .child(format!(
+                                        "{} · {}",
+                                        t(lang, "app.name"),
+                                        tf(lang, "app.version", &[("version", APP_VERSION.into())],)
+                                    )),
+                            ),
                     ),
-            ))
+            )
             .child(section_block(
                 t(lang, "section.appearance"),
                 palette,
@@ -2226,6 +2824,7 @@ impl ChromaApp {
                         )
                         .child(
                             Button::new("reset-settings")
+                                .icon(IconName::RotateCcw)
                                 .label(t(lang, "settings.reset"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     let mut config = this.state.config.clone();
@@ -2281,6 +2880,7 @@ impl ChromaApp {
                                 .gap_2()
                                 .child(
                                     Button::new("export")
+                                        .icon(IconName::Download)
                                         .label(t(lang, "backup.export"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             if let Ok(json) = export_backup(&this.engine.config()) {
@@ -2300,6 +2900,7 @@ impl ChromaApp {
                                 )
                                 .child(
                                     Button::new("import")
+                                        .icon(IconName::Upload)
                                         .label(t(lang, "backup.import"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             if let Some(path) = rfd::FileDialog::new().pick_file() {
@@ -2356,6 +2957,7 @@ impl ChromaApp {
                         )))
                         .child(
                             Button::new("check-updates")
+                                .icon(IconName::RefreshCw)
                                 .label(if self.checking_update {
                                     t(lang, "updates.checking")
                                 } else {
@@ -2411,6 +3013,7 @@ impl ChromaApp {
                                 .child(
                                     Button::new("download-update")
                                         .primary()
+                                        .icon(IconName::Download)
                                         .label(t(lang, "updates.download"))
                                         .on_click({
                                             let url = check
@@ -2527,14 +3130,6 @@ fn hairline(palette: Palette) -> impl IntoElement {
     div().mx_4().h(px(1.)).bg(palette.hairline)
 }
 
-fn section_title(label: impl Into<SharedString>, text: Rgba) -> impl IntoElement {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(text)
-        .child(label.into())
-}
-
 fn slider_row(
     label: impl Into<SharedString>,
     value: String,
@@ -2590,6 +3185,9 @@ fn toggle_row(
     cx: &mut Context<ChromaApp>,
     on_change: impl Fn(&mut ChromaApp, bool, &mut Window, &mut Context<ChromaApp>) + 'static,
 ) -> impl IntoElement {
+    let title: SharedString = title.into();
+    let body: SharedString = body.into();
+    let label = title.clone();
     div()
         .px_4()
         .py_3()
@@ -2602,23 +3200,28 @@ fn toggle_row(
             div()
                 .min_w_0()
                 .flex_1()
-                .child(div().text_sm().child(title.into()))
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                 .child(
                     div()
                         .text_xs()
                         .text_color(palette.muted)
                         .whitespace_normal()
-                        .child(body.into()),
+                        .child(body),
                 ),
         )
-        .child(pill_toggle(
-            id,
-            checked,
-            palette,
-            cx.listener(move |this, _, window, cx| {
-                on_change(this, !checked, window, cx);
-            }),
-        ))
+        .child(
+            Switch::new(id)
+                .checked(checked)
+                .large()
+                .color(palette.accent)
+                .accessibility_label(label)
+                .on_change(cx.listener(move |this, next: &bool, window, cx| {
+                    on_change(this, *next, window, cx);
+                })),
+        )
 }
 
 fn pill_toggle(
@@ -2666,7 +3269,7 @@ fn segmented_track(palette: Palette) -> gpui_kit::Div {
     div()
         .flex()
         .items_center()
-        .h(px(34.))
+        .h(px(36.))
         .p(px(3.))
         .rounded_full()
         .bg(palette.track)
@@ -2741,23 +3344,176 @@ fn keycap(label: String, palette: Palette) -> gpui_kit::AnyElement {
         .into_any_element()
 }
 
-fn next_hotkey_action(
-    current: &HotkeyAction,
+fn page_header(
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    palette: Palette,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .min_w_0()
+        .child(
+            div()
+                .text_2xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.text)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .max_w(px(580.))
+                .text_sm()
+                .text_color(palette.muted)
+                .whitespace_normal()
+                .child(subtitle.into()),
+        )
+}
+
+fn field_label(label: impl Into<SharedString>, palette: Palette) -> impl IntoElement {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.muted)
+        .whitespace_nowrap()
+        .child(label.into())
+}
+
+fn chip_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    palette: Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .h(px(26.))
+        .px_2p5()
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .cursor_pointer()
+        .bg(palette.card_alt)
+        .border_1()
+        .border_color(palette.border)
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.text)
+        .whitespace_nowrap()
+        .hover(|style| {
+            style
+                .bg(palette.segment)
+                .border_color(palette.segment_border)
+        })
+        .child(label.into())
+        .on_click(on_click)
+}
+
+#[derive(IntoElement)]
+struct HotkeySelectTrigger {
+    id: SharedString,
+    label: String,
+    palette: Palette,
+    is_open: bool,
+}
+
+impl Selectable for HotkeySelectTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.is_open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.is_open
+    }
+}
+
+impl RenderOnce for HotkeySelectTrigger {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let palette = self.palette;
+        div()
+            .id(self.id)
+            .w_full()
+            .h(px(38.))
+            .px_3()
+            .rounded(px(8.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .bg(if self.is_open {
+                palette.segment
+            } else {
+                palette.canvas
+            })
+            .border_1()
+            .border_color(if self.is_open {
+                palette.accent
+            } else {
+                palette.border
+            })
+            .cursor_pointer()
+            .text_sm()
+            .text_color(palette.text)
+            .hover(|style| {
+                style
+                    .bg(palette.segment)
+                    .border_color(palette.segment_border)
+            })
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(self.label),
+            )
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .with_size(px(14.))
+                    .text_color(palette.muted),
+            )
+    }
+}
+
+fn hotkey_action_choices(
+    lang: AppLanguage,
     profiles: &[chromashift::models::ColorProfile],
-) -> HotkeyAction {
-    let mut actions = vec![HotkeyAction::ResetDefault, HotkeyAction::ToggleBypass];
-    actions.extend(
-        profiles
-            .iter()
-            .map(|profile| HotkeyAction::ActivateProfile {
+) -> Vec<(HotkeyAction, String, String)> {
+    let mut choices = vec![
+        (
+            HotkeyAction::ResetDefault,
+            t(lang, "hotkeys.reset"),
+            t(lang, "hotkeys.hint.reset"),
+        ),
+        (
+            HotkeyAction::ToggleBypass,
+            t(lang, "hotkeys.bypass"),
+            t(lang, "hotkeys.hint.bypass"),
+        ),
+    ];
+    for profile in profiles {
+        let name = localized_profile_name(&profile.id, &profile.name, lang);
+        choices.push((
+            HotkeyAction::ActivateProfile {
                 profile_id: profile.id.clone(),
-            }),
-    );
-    let index = actions
-        .iter()
-        .position(|action| action == current)
-        .unwrap_or(0);
-    actions[(index + 1) % actions.len()].clone()
+            },
+            tf(lang, "hotkeys.activate", &[("name", name.clone())]),
+            tf(lang, "hotkeys.hint.profile", &[("name", name)]),
+        ));
+    }
+    choices
+}
+
+fn hotkey_action_key(action: &HotkeyAction) -> String {
+    match action {
+        HotkeyAction::ResetDefault => "reset".into(),
+        HotkeyAction::ToggleAutoSwitch => "auto".into(),
+        HotkeyAction::ToggleBypass => "bypass".into(),
+        HotkeyAction::ActivateProfile { profile_id } => format!("profile-{profile_id}"),
+    }
 }
 
 fn active_label(state: &RuntimeState, lang: AppLanguage) -> String {
@@ -2782,22 +3538,44 @@ fn error_toast(lang: AppLanguage, err: &str) -> String {
     }
 }
 
-fn hotkey_label(
-    binding: &chromashift::models::HotkeyBinding,
-    lang: AppLanguage,
-    state: &RuntimeState,
-) -> String {
-    match &binding.action {
-        chromashift::models::HotkeyAction::ResetDefault => t(lang, "hotkeys.reset"),
-        chromashift::models::HotkeyAction::ToggleAutoSwitch => t(lang, "hotkeys.toggle"),
-        chromashift::models::HotkeyAction::ToggleBypass => t(lang, "hotkeys.bypass"),
-        chromashift::models::HotkeyAction::ActivateProfile { profile_id } => {
-            let name = state
-                .config
-                .profile_by_id(profile_id)
-                .map(|profile| localized_profile_name(&profile.id, &profile.name, lang))
-                .unwrap_or_else(|| profile_id.clone());
+fn profile_accent(hex: &str, fallback: Rgba) -> Rgba {
+    let raw = hex.trim().trim_start_matches('#');
+    if raw.len() == 6 {
+        if let Ok(value) = u32::from_str_radix(raw, 16) {
+            return rgb(value);
+        }
+    }
+    fallback
+}
+
+fn profile_label(state: &RuntimeState, profile_id: &str, lang: AppLanguage) -> String {
+    state
+        .config
+        .profile_by_id(profile_id)
+        .map(|profile| localized_profile_name(&profile.id, &profile.name, lang))
+        .unwrap_or_else(|| profile_id.to_string())
+}
+
+fn hotkey_action_label(action: &HotkeyAction, lang: AppLanguage, state: &RuntimeState) -> String {
+    match action {
+        HotkeyAction::ResetDefault => t(lang, "hotkeys.reset"),
+        HotkeyAction::ToggleAutoSwitch => t(lang, "hotkeys.toggle"),
+        HotkeyAction::ToggleBypass => t(lang, "hotkeys.bypass"),
+        HotkeyAction::ActivateProfile { profile_id } => {
+            let name = profile_label(state, profile_id, lang);
             tf(lang, "hotkeys.activate", &[("name", name)])
+        }
+    }
+}
+
+fn hotkey_action_hint(action: &HotkeyAction, lang: AppLanguage, state: &RuntimeState) -> String {
+    match action {
+        HotkeyAction::ResetDefault => t(lang, "hotkeys.hint.reset"),
+        HotkeyAction::ToggleAutoSwitch => t(lang, "hotkeys.hint.auto"),
+        HotkeyAction::ToggleBypass => t(lang, "hotkeys.hint.bypass"),
+        HotkeyAction::ActivateProfile { profile_id } => {
+            let name = profile_label(state, profile_id, lang);
+            tf(lang, "hotkeys.hint.profile", &[("name", name)])
         }
     }
 }
