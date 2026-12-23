@@ -676,10 +676,15 @@ mod tests {
         let _guard = lock_engine_tests();
         let dir = tempfile::tempdir().unwrap();
         let path = config_file_path(dir.path());
+        // The primary display is not always \\.\DISPLAY1 on multi-monitor
+        // systems, so bind the assignment to the engine's resolved target.
+        let gamma = crate::platform::create_gamma_controller();
+        let target_display = crate::displays::resolve_connected_target(&gamma.displays(), "");
+        assert!(!target_display.is_empty());
         let mut config = AppConfig::default();
         config.settings.auto_switch = true;
         config.monitor_assignments.push(MonitorAssignment {
-            display_id: r"\\.\DISPLAY1".into(),
+            display_id: target_display,
             profile_id: String::new(),
             adjustments: warm(),
             source: ActiveColorSource::Manual,
