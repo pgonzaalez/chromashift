@@ -44,9 +44,9 @@ impl VibranceController for CompositeVibrance {
         if let Err(err) = self.amd_adl.capture_original() {
             errors.push(err);
         }
-        if errors.len() == 2 && !self.nvidia.available() && !self.amd_adl.available() {
-            Ok(())
-        } else if errors.is_empty() {
+        if errors.is_empty()
+            || (errors.len() == 2 && !self.nvidia.available() && !self.amd_adl.available())
+        {
             Ok(())
         } else {
             Err(errors.join("; "))

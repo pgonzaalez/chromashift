@@ -16,8 +16,8 @@ use chromashift::profiles::{
 use chromashift::session::{display_title, Session, View};
 use chromashift::tray::{TrayCommand, TrayService};
 use chromashift::updater::{
-    download_installer, fetch_latest_release, is_installed_build, is_installer_url_allowed,
-    launch_installer, open_external_url, staged_installer_path, GithubUpdateCheck,
+    download_installer, fetch_latest_release, is_installer_url_allowed, launch_installer,
+    open_external_url, staged_installer_path, GithubUpdateCheck,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -47,6 +47,7 @@ pub fn run() {
     chromashift::crashlog::log_startup("single-instance lock acquired");
     chromashift::platform::set_app_user_model_id();
     chromashift::platform::refresh_shell_icons();
+    chromashift::shell_cache::refresh_on_startup();
     application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
@@ -147,6 +148,7 @@ pub struct ChromaApp {
     update: Option<GithubUpdateCheck>,
     checking_update: bool,
     installing_update: bool,
+    update_banner_dismissed: bool,
     update_error: Option<String>,
     update_rx: Option<Receiver<UpdateTaskResult>>,
     last_applied: Option<(ColorAdjustments, String)>,
@@ -224,6 +226,7 @@ impl ChromaApp {
             update: None,
             checking_update: false,
             installing_update: false,
+            update_banner_dismissed: false,
             update_error: None,
             update_rx: None,
             last_applied,
@@ -291,7 +294,7 @@ impl ChromaApp {
                 .await;
             let _ = this.update(cx, |app, cx| {
                 if app.state.config.settings.auto_update {
-                    app.start_update_check(true, cx);
+                    app.start_update_check(cx);
                 }
             });
         })
@@ -566,10 +569,12 @@ impl ChromaApp {
     }
 
     fn check_updates(&mut self, cx: &mut Context<Self>) {
-        self.start_update_check(false, cx);
+        self.start_update_check(cx);
     }
 
-    fn start_update_check(&mut self, auto_install: bool, cx: &mut Context<Self>) {
+    /// Only checks GitHub Releases in the background. Downloads and installs
+    /// happen exclusively after the user presses the update button.
+    fn start_update_check(&mut self, cx: &mut Context<Self>) {
         if self.checking_update || self.installing_update {
             return;
         }
@@ -579,32 +584,13 @@ impl ChromaApp {
         let (tx, rx) = std::sync::mpsc::channel();
         self.update_rx = Some(rx);
         let current = APP_VERSION.to_string();
-        let auto_install = auto_install && is_installed_build();
         std::thread::spawn(move || {
             let check = fetch_latest_release(&current);
-            let mut installer = None;
-            let mut error = None;
-            if auto_install && check.status == "available" {
-                let version = check
-                    .latest_version
-                    .clone()
-                    .unwrap_or_else(|| current.clone());
-                match check.download_url.as_deref() {
-                    Some(url) => {
-                        let dest = staged_installer_path(&version);
-                        match download_installer(url, &dest) {
-                            Ok(_) => installer = Some(dest),
-                            Err(err) => error = Some(err),
-                        }
-                    }
-                    None => error = Some("release has no installer asset".into()),
-                }
-            }
             let _ = tx.send(UpdateTaskResult {
                 check,
-                installer,
-                install_requested: auto_install,
-                error,
+                installer: None,
+                install_requested: false,
+                error: None,
             });
         });
     }
@@ -626,6 +612,12 @@ impl ChromaApp {
             }
             return;
         };
+        let Some(checksum_url) = check.checksum_url.clone() else {
+            // Refuse to install an executable without a published checksum.
+            self.update_error = Some("the release does not publish a SHA-256 checksum".into());
+            cx.notify();
+            return;
+        };
         self.installing_update = true;
         self.update_error = None;
         cx.notify();
@@ -636,7 +628,7 @@ impl ChromaApp {
             let dest = staged_installer_path(&version);
             let mut installer = None;
             let mut error = None;
-            match download_installer(&url, &dest) {
+            match download_installer(&url, &checksum_url, &dest) {
                 Ok(_) => installer = Some(dest),
                 Err(err) => error = Some(err),
             }
@@ -838,6 +830,9 @@ impl Render for ChromaApp {
                 this.handle_key(event, window, cx);
             }))
             .child(self.render_toolbar(lang, palette, compact_header, show_wordmark, cx))
+            .when(self.show_update_banner(), |el| {
+                el.child(self.render_update_banner(lang, palette, cx))
+            })
             .when(self.state.bypass, |el| {
                 el.child(self.render_bypass_banner(lang, palette, cx))
             })
@@ -1702,6 +1697,114 @@ impl ChromaApp {
         self.session.discard(&self.state);
         self.refresh_from_engine();
         window.push_notification(t(self.lang(), "toast.discarded").to_string(), cx);
+    }
+
+    fn update_available(&self) -> Option<GithubUpdateCheck> {
+        self.update
+            .as_ref()
+            .filter(|check| check.status == "available")
+            .cloned()
+    }
+
+    fn show_update_banner(&self) -> bool {
+        !self.update_banner_dismissed
+            && !self.installing_update
+            && self.update_available().is_some()
+    }
+
+    fn render_update_banner(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let check = self
+            .update_available()
+            .unwrap_or_else(|| chromashift::updater::unavailable_check(APP_VERSION, "offline"));
+        let version = check.latest_version.clone().unwrap_or_default();
+        let can_install = cfg!(windows)
+            && check.checksum_url.is_some()
+            && check
+                .download_url
+                .as_deref()
+                .map(is_installer_url_allowed)
+                .unwrap_or(false);
+        let release_url = check
+            .download_url
+            .clone()
+            .or(check.release_url.clone())
+            .unwrap_or_default();
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .px_4()
+            .py_2p5()
+            .bg(palette.accent_soft)
+            .border_b_1()
+            .border_color(palette.accent.opacity(0.35))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        Icon::new(IconName::Download)
+                            .with_size(px(15.))
+                            .text_color(palette.accent),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text)
+                            .whitespace_normal()
+                            .child(tf(
+                                lang,
+                                "updates.bannerAvailable",
+                                &[("version", version), ("current", APP_VERSION.into())],
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("banner-update-later")
+                            .small()
+                            .ghost()
+                            .label(t(lang, "updates.later"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.update_banner_dismissed = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("banner-update-install")
+                            .small()
+                            .primary()
+                            .icon(IconName::Download)
+                            .label(if can_install {
+                                t(lang, "updates.install")
+                            } else {
+                                t(lang, "updates.download")
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if can_install {
+                                    this.start_update_install(cx);
+                                } else if is_installer_url_allowed(&release_url) {
+                                    let _ = open_external_url(&release_url);
+                                }
+                            })),
+                    ),
+            )
     }
 
     fn render_bypass_banner(
@@ -3321,6 +3424,7 @@ impl ChromaApp {
                         .when(self.installing_update, |el| {
                             el.child(div().text_sm().child(t(lang, "updates.installing")))
                         })
+                        .when(self.update_banner_dismissed, |el| el)
                         .when_some(status, |el, check| {
                             if check.status == "available" && !self.installing_update {
                                 let can_install = cfg!(windows)
@@ -3345,6 +3449,31 @@ impl ChromaApp {
                                         ("current", APP_VERSION.into()),
                                     ],
                                 ))
+                                .when_some(check.notes.clone(), |el, notes| {
+                                    el.child(
+                                        div()
+                                            .p_3()
+                                            .rounded(px(10.))
+                                            .bg(palette.track)
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(palette.muted)
+                                                    .child(t(lang, "updates.notesTitle")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(palette.text)
+                                                    .whitespace_normal()
+                                                    .child(notes),
+                                            ),
+                                    )
+                                })
                                 .when(can_install, |el| {
                                     el.child(
                                         Button::new("install-update")

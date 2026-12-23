@@ -19,6 +19,7 @@ pub struct GithubUpdateCheck {
     pub release_date: Option<String>,
     pub notes: Option<String>,
     pub download_url: Option<String>,
+    pub checksum_url: Option<String>,
     pub release_url: Option<String>,
     pub reason: Option<String>,
 }
@@ -102,6 +103,77 @@ pub fn pick_windows_installer(assets: &[(String, String)]) -> Option<String> {
     })
 }
 
+pub fn pick_checksum_url(
+    assets: &[(String, String)],
+    installer_url: Option<&str>,
+) -> Option<String> {
+    if let Some(installer_url) = installer_url {
+        if let Some((name, _)) = assets.iter().find(|(_, url)| url == installer_url) {
+            let expected = format!("{}.sha256", name.to_ascii_lowercase());
+            if let Some((_, url)) = assets
+                .iter()
+                .find(|(candidate, _)| candidate.to_ascii_lowercase() == expected)
+            {
+                return Some(url.clone());
+            }
+        }
+    }
+    assets
+        .iter()
+        .find(|(name, _)| name.to_ascii_lowercase().ends_with(".sha256"))
+        .map(|(_, url)| url.clone())
+}
+
+/// Extract the lowercase SHA-256 digest from a `sha256sum`-style file.
+pub fn parse_checksum(text: &str) -> Option<String> {
+    let token = text.split_whitespace().next()?;
+    if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(token.to_ascii_lowercase())
+}
+
+pub fn sha256_file_hex(path: &std::path::Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|err| err.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|err| err.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    Ok(hex)
+}
+
+fn fetch_text(url: &str) -> Result<String, String> {
+    if !is_allowed_external_url(url) {
+        return Err("unsupported checksum URL".into());
+    }
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(format!("ChromaShift/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|err| err.to_string())?;
+    let response = client.get(url).send().map_err(|err| err.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "checksum download failed (HTTP {})",
+            response.status().as_u16()
+        ));
+    }
+    response.text().map_err(|err| err.to_string())
+}
+
 pub fn parse_github_release_json(
     json: &str,
     current_version: &str,
@@ -120,7 +192,9 @@ pub fn parse_github_release_json(
         .iter()
         .filter_map(|asset| Some((asset.name.clone()?, asset.browser_download_url.clone()?)))
         .collect();
-    let download_url = pick_windows_installer(&assets).or_else(|| release.html_url.clone());
+    let installer_url = pick_windows_installer(&assets);
+    let checksum_url = pick_checksum_url(&assets, installer_url.as_deref());
+    let download_url = installer_url.or_else(|| release.html_url.clone());
     let notes = release
         .body
         .as_deref()
@@ -138,6 +212,7 @@ pub fn parse_github_release_json(
         release_date: release.published_at,
         notes,
         download_url,
+        checksum_url,
         release_url: release
             .html_url
             .or_else(|| Some(GITHUB_RELEASES_URL.into())),
@@ -153,6 +228,7 @@ pub fn unavailable_check(current_version: &str, reason: &str) -> GithubUpdateChe
         release_date: None,
         notes: None,
         download_url: None,
+        checksum_url: None,
         release_url: Some(GITHUB_RELEASES_URL.into()),
         reason: Some(reason.into()),
     }
@@ -212,24 +288,24 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
         std::process::Command::new("cmd")
             .args(["/C", "start", "", url])
             .spawn()
-            .map_err(|err| err.to_string())?;
-        return Ok(());
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
             .arg(url)
             .spawn()
-            .map_err(|err| err.to_string())?;
-        return Ok(());
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
     #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         std::process::Command::new("xdg-open")
             .arg(url)
             .spawn()
-            .map_err(|err| err.to_string())?;
-        Ok(())
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
 }
 
@@ -248,11 +324,19 @@ pub fn staged_installer_path(version: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("ChromaShift_{version}_update_setup.exe"))
 }
 
-/// Download the release installer to `dest`, writing to a `.part` file first.
-pub fn download_installer(url: &str, dest: &std::path::Path) -> Result<u64, String> {
+/// Download the release installer to `dest`, verify its published SHA-256
+/// checksum, and only then move it into place. Writes to a `.part` file first.
+pub fn download_installer(
+    url: &str,
+    checksum_url: &str,
+    dest: &std::path::Path,
+) -> Result<u64, String> {
     if !is_installer_url_allowed(url) {
         return Err("unsupported download URL".into());
     }
+    let checksum_text = fetch_text(checksum_url)?;
+    let expected = parse_checksum(&checksum_text)
+        .ok_or_else(|| "release checksum file is malformed".to_string())?;
     let client = reqwest::blocking::Client::builder()
         .user_agent(format!("ChromaShift/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(15))
@@ -280,6 +364,13 @@ pub fn download_installer(url: &str, dest: &std::path::Path) -> Result<u64, Stri
     if bytes < 100_000 {
         let _ = std::fs::remove_file(&part);
         return Err("downloaded installer is unexpectedly small".into());
+    }
+    let actual = sha256_file_hex(&part)?;
+    if !actual.eq_ignore_ascii_case(&expected) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "installer checksum mismatch (expected {expected}, got {actual})"
+        ));
     }
     if std::fs::rename(&part, dest).is_err() {
         let _ = std::fs::remove_file(dest);
@@ -427,6 +518,10 @@ mod tests {
             {
               "name": "ChromaShift_0.3.1_x64-setup.exe",
               "browser_download_url": "https://github.com/pgonzaalez/chromashift/releases/download/v0.3.1/ChromaShift_0.3.1_x64-setup.exe"
+            },
+            {
+              "name": "ChromaShift_0.3.1_x64-setup.exe.sha256",
+              "browser_download_url": "https://github.com/pgonzaalez/chromashift/releases/download/v0.3.1/ChromaShift_0.3.1_x64-setup.exe.sha256"
             }
           ]
         }"#;
@@ -436,6 +531,10 @@ mod tests {
         assert_eq!(
             parsed.download_url.as_deref(),
             Some("https://github.com/pgonzaalez/chromashift/releases/download/v0.3.1/ChromaShift_0.3.1_x64-setup.exe")
+        );
+        assert_eq!(
+            parsed.checksum_url.as_deref(),
+            Some("https://github.com/pgonzaalez/chromashift/releases/download/v0.3.1/ChromaShift_0.3.1_x64-setup.exe.sha256")
         );
         assert!(parsed.notes.unwrap().contains("Per-display targeting"));
     }
@@ -481,5 +580,28 @@ mod tests {
         let name = path.file_name().unwrap().to_string_lossy();
         assert!(name.contains("0.7.2"));
         assert!(name.ends_with(".exe"));
+    }
+
+    #[test]
+    fn parses_sha256sum_style_checksums() {
+        let digest = "A".repeat(64);
+        assert_eq!(
+            parse_checksum(&format!("{digest}  ChromaShift_0.7.3_x64-setup.exe\n")),
+            Some("a".repeat(64))
+        );
+        assert!(parse_checksum("not-a-hash").is_none());
+        assert!(parse_checksum(&"a".repeat(63)).is_none());
+        assert!(parse_checksum(&format!("{}  file", "g".repeat(64))).is_none());
+    }
+
+    #[test]
+    fn computes_sha256_of_installed_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload.bin");
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(
+            sha256_file_hex(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }

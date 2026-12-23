@@ -18,6 +18,7 @@ pub mod profiles;
 pub mod safety;
 pub mod schedule;
 pub mod session;
+pub mod shell_cache;
 pub mod tray;
 pub mod updater;
 

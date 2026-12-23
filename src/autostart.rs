@@ -1,3 +1,4 @@
+#[cfg(not(windows))]
 use std::path::PathBuf;
 
 pub fn apply_autostart(enabled: bool) -> Result<(), String> {

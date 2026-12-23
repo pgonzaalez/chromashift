@@ -5,12 +5,21 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint-test:
-    name: Lint and test
+    name: Lint and test (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -33,33 +42,37 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy --lib --bins -- -D warnings
+        run: cargo clippy --locked --lib --bins -- -D warnings
         env:
           RUST_MIN_STACK: "16777216"
 
       - name: Unit tests
-        run: cargo test --lib
+        run: cargo test --locked --lib
         env:
           RUST_MIN_STACK: "16777216"
 
       - name: Linux debug build
-        run: cargo build
+        run: cargo build --locked
 
   windows-build:
-    name: Windows release build
+    name: Windows build and tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.100.1
 
       - name: Unit tests
-        run: cargo test --lib
+        run: cargo test --locked --lib
+        env:
+          RUST_MIN_STACK: "16777216"
 
       - name: Build Windows release binary
-        run: cargo build --release
+        run: cargo build --locked --release
 
       - name: Install NSIS
         shell: pwsh
@@ -76,11 +89,16 @@ jobs:
           if (-not (Test-Path $installer)) {
             throw "Installer was not produced at $installer"
           }
-          Write-Host "Validated $installer"
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $installer).Hash.ToLowerInvariant()
+          $name = Split-Path $installer -Leaf
+          Set-Content -Path "$installer.sha256" -Value "$hash  $name" -Encoding ascii
+          Write-Host "Validated $installer (sha256 $hash)"
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
           name: ChromaShift-windows-installer
-          path: dist/ChromaShift_*_x64-setup.exe
+          path: |
+            dist/ChromaShift_*_x64-setup.exe
+            dist/ChromaShift_*_x64-setup.exe.sha256
           if-no-files-found: error
