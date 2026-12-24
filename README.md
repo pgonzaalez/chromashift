@@ -36,7 +36,7 @@ Download the latest Windows installer from GitHub Releases:
 
 **[ChromaShift latest release](https://github.com/pgonzaalez/chromashift/releases/latest)**
 
-The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.8.1_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, writes `GdiIcmGammaRange` when privileges allow, and does not require a separate runtime. Every release also publishes a matching `.sha256` checksum, which the in-app updater verifies before installing.
+The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.9.0_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, writes `GdiIcmGammaRange` when privileges allow, and does not require a separate runtime. Every release also publishes a matching `.sha256` checksum, which the in-app updater verifies before installing.
 
 ### Build from source
 
@@ -93,6 +93,7 @@ The interface defaults to Spanish and can be switched to English. Dark and Light
 
 ## Security and contributing
 
+- [DESIGN.md](DESIGN.md) documents the color tokens, typography, components, and motion system.
 - [SECURITY.md](SECURITY.md) explains how to report vulnerabilities privately and summarizes the security model.
 - [CONTRIBUTING.md](CONTRIBUTING.md) lists the required checks and project guidelines.
 - Only human contributors are credited; do not add AI/assistant co-author or generated-by attribution to commits, pull requests, or releases.

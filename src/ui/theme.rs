@@ -17,6 +17,7 @@ pub struct Palette {
     pub muted: Rgba,
     pub text: Rgba,
     pub accent: Rgba,
+    pub accent_ink: Rgba,
     pub accent_soft: Rgba,
     pub fill: Rgba,
     pub thumb: Rgba,
@@ -30,40 +31,42 @@ impl Palette {
                 canvas: rgb(0xF2F2F7),
                 sidebar: rgb(0xFFFFFF),
                 card: rgb(0xFFFFFF),
-                card_alt: rgb(0xE5E5EA),
-                track: rgb(0xE5E5EA),
+                card_alt: rgb(0xE9E9EE),
+                track: rgb(0xECECF1),
                 segment: rgb(0xFFFFFF),
-                segment_border: rgba(0x0000001F),
-                hover: rgba(0x0000000F),
-                border: rgba(0x0000001F),
-                hairline: rgba(0x3C3C432E),
-                muted: rgb(0x6C6C70),
+                segment_border: rgba(0x00000026),
+                hover: rgba(0x0000000D),
+                border: rgb(0xD6D6DC),
+                hairline: rgb(0xE4E4EA),
+                muted: rgb(0x6C6C73),
                 text: rgb(0x1C1C1E),
-                accent: rgb(0x007AFF),
-                accent_soft: rgba(0x007AFF1F),
-                fill: rgb(0x007AFF),
+                accent: rgb(0x0A6CFF),
+                accent_ink: rgb(0xFFFFFF),
+                accent_soft: rgba(0x0A6CFF1F),
+                fill: rgb(0x0A6CFF),
                 thumb: rgb(0xFFFFFF),
                 danger: rgb(0xFF3B30),
             }
         } else {
             Self {
                 canvas: rgb(0x121214),
-                sidebar: rgb(0x1C1C1E),
-                card: rgb(0x2C2C2E),
-                card_alt: rgb(0x3A3A3C),
-                track: rgb(0x2C2C2E),
-                segment: rgb(0x48484A),
-                segment_border: rgba(0xFFFFFF2E),
-                hover: rgba(0xFFFFFF14),
-                border: rgba(0xFFFFFF24),
-                hairline: rgba(0xFFFFFF1F),
-                muted: rgb(0xAEAEB2),
+                sidebar: rgb(0x1C1C1F),
+                card: rgb(0x1C1C1F),
+                card_alt: rgb(0x26262A),
+                track: rgb(0x202024),
+                segment: rgb(0x2C2C31),
+                segment_border: rgb(0x3B3B43),
+                hover: rgba(0xFFFFFF0F),
+                border: rgb(0x2C2C30),
+                hairline: rgb(0x2C2C30),
+                muted: rgb(0x8E8E96),
                 text: rgb(0xF5F5F7),
-                accent: rgb(0x0A84FF),
-                accent_soft: rgba(0x0A84FF33),
-                fill: rgb(0x0A84FF),
-                thumb: rgb(0xFFFFFF),
-                danger: rgb(0xFF453A),
+                accent: rgb(0x5B9DFF),
+                accent_ink: rgb(0x0A1322),
+                accent_soft: rgba(0x5B9DFF29),
+                fill: rgb(0x5B9DFF),
+                thumb: rgb(0xF5F5F7),
+                danger: rgb(0xFF625A),
             }
         }
     }
@@ -93,9 +96,13 @@ pub fn apply_theme(theme: AppTheme, cx: &mut App) {
     );
     let palette = Palette::from_theme(theme);
     Theme::update(cx, |current| {
-        current.radius = px(12.);
+        current.radius = px(10.);
         current.radius_lg = px(16.);
-        current.font_size = px(13.);
+        current.font_family = "Inter".into();
+        current.font_size = px(14.);
+        current.motion.duration_fast = std::time::Duration::from_millis(110);
+        current.motion.duration_normal = std::time::Duration::from_millis(170);
+        current.motion.duration_slow = std::time::Duration::from_millis(260);
         current.colors.background = palette.canvas.into();
         current.colors.foreground = palette.text.into();
         current.colors.border = palette.border.into();
@@ -104,14 +111,14 @@ pub fn apply_theme(theme: AppTheme, cx: &mut App) {
         current.colors.primary = palette.accent.into();
         current.colors.primary_hover = palette.accent.opacity(0.88).into();
         current.colors.primary_active = palette.accent.opacity(0.76).into();
-        current.colors.primary_foreground = rgb(0xFFFFFF).into();
+        current.colors.primary_foreground = palette.accent_ink.into();
         current.colors.button_primary = palette.accent.into();
         current.colors.button_primary_hover = palette.accent.opacity(0.88).into();
         current.colors.button_primary_active = palette.accent.opacity(0.76).into();
-        current.colors.button_primary_foreground = rgb(0xFFFFFF).into();
+        current.colors.button_primary_foreground = palette.accent_ink.into();
         current.colors.button = palette.card_alt.into();
-        current.colors.button_hover = palette.accent_soft.into();
-        current.colors.button_active = palette.accent.opacity(0.22).into();
+        current.colors.button_hover = palette.segment.into();
+        current.colors.button_active = palette.segment_border.into();
         current.colors.button_foreground = palette.text.into();
         current.colors.secondary = palette.card_alt.into();
         current.colors.secondary_foreground = palette.text.into();
@@ -126,13 +133,18 @@ pub fn apply_theme(theme: AppTheme, cx: &mut App) {
         current.colors.slider_thumb = palette.thumb.into();
         current.colors.switch = palette.accent.into();
         current.colors.switch_thumb = palette.thumb.into();
-        current.colors.input = palette.card.into();
+        current.colors.input = palette.canvas.into();
+        current.colors.caret = palette.accent.into();
+        current.colors.selection = palette.accent_soft.into();
         current.colors.ring = palette.accent.into();
+        current.colors.scrollbar = palette.canvas.into();
+        current.colors.scrollbar_thumb = palette.segment_border.into();
+        current.colors.scrollbar_thumb_hover = palette.muted.into();
         current.colors.tab = palette.track.into();
         current.colors.tab_active = palette.segment.into();
         current.colors.tab_foreground = palette.muted.into();
         current.colors.tab_active_foreground = palette.text.into();
-        current.colors.popover = palette.card.into();
+        current.colors.popover = palette.sidebar.into();
         current.colors.popover_foreground = palette.text.into();
         current.colors.danger = palette.danger.into();
     });

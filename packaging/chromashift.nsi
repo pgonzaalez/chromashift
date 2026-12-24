@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.8.1"
+  !define VERSION "0.9.0"
 !endif
 
 Name "ChromaShift"

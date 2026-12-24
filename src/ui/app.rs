@@ -38,6 +38,7 @@ use std::time::{Duration, Instant};
 
 const APP_LOGO_PNG: &[u8] = include_bytes!("../../assets/128x128.png");
 const APP_WINDOW_ICON_PNG: &[u8] = include_bytes!("../../assets/256x256.png");
+const APP_FONT_TTF: &[u8] = include_bytes!("../../assets/fonts/Inter.ttf");
 
 pub fn run() {
     if !chromashift::instance::claim_single_instance() {
@@ -54,6 +55,12 @@ pub fn run() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            if let Err(err) = cx
+                .text_system()
+                .add_fonts(vec![std::borrow::Cow::Borrowed(APP_FONT_TTF)])
+            {
+                chromashift::crashlog::log_error(&format!("Inter font registration failed: {err}"));
+            }
             apply_theme(AppTheme::Dark, cx);
             let mut window_size = window_size_for_display(cx);
             if let Some(width) = env_pixels("CHROMASHIFT_WIDTH") {
@@ -1178,9 +1185,13 @@ impl ChromaApp {
                             .items_center()
                             .gap_2()
                             .flex_shrink_0()
-                            .bg(palette.accent_soft)
+                            .bg(palette.card)
                             .border_1()
-                            .border_color(status_color.opacity(0.35))
+                            .border_color(if self.state.bypass {
+                                palette.danger.opacity(0.45)
+                            } else {
+                                palette.border
+                            })
                             .child(
                                 div()
                                     .w(px(7.))
@@ -1192,8 +1203,12 @@ impl ChromaApp {
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(status_color)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if self.state.bypass {
+                                        palette.danger
+                                    } else {
+                                        palette.text
+                                    })
                                     .whitespace_nowrap()
                                     .child(format!(
                                         "{} · {}",
@@ -1355,6 +1370,7 @@ impl ChromaApp {
                     .child(
                         Button::new("bypass")
                             .small()
+                            .when(self.state.bypass, |button| button.danger())
                             .icon(if self.state.bypass {
                                 IconName::Play
                             } else {
@@ -1521,24 +1537,24 @@ impl ChromaApp {
                     .p_3()
                     .rounded(px(14.))
                     .bg(if selected {
-                        palette.accent_soft
+                        palette.card_alt
                     } else {
                         palette.card
                     })
                     .border_1()
                     .border_color(if selected {
-                        palette.accent.opacity(0.5)
+                        palette.accent.opacity(0.65)
                     } else {
                         palette.border
                     })
                     .cursor_pointer()
                     .hover(move |style| {
                         style
-                            .bg(palette.accent_soft)
+                            .bg(palette.card_alt)
                             .border_color(palette.accent.opacity(0.5))
                     })
                     .whitespace_nowrap()
-                    .child(div().h(px(6.)).w_full().rounded_full().bg(color).mb_3())
+                    .child(div().h(px(5.)).w_full().rounded_full().bg(color).mb_3())
                     .child(
                         div()
                             .flex()
@@ -1547,21 +1563,14 @@ impl ChromaApp {
                             .gap_2()
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(color))
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(if selected {
-                                                FontWeight::SEMIBOLD
-                                            } else {
-                                                FontWeight::MEDIUM
-                                            })
-                                            .text_color(palette.text)
-                                            .child(t(lang, key).to_string()),
-                                    ),
+                                    .text_sm()
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(palette.text)
+                                    .child(t(lang, key).to_string()),
                             )
                             .when(selected, |el| {
                                 el.child(
@@ -1992,11 +2001,17 @@ impl ChromaApp {
                             .whitespace_normal()
                             .child(t(lang, "safety.body")),
                     )
-                    .child(div().mt_3().text_sm().child(tf(
-                        lang,
-                        "safety.countdown",
-                        &[("seconds", seconds.to_string())],
-                    )))
+                    .child(
+                        div()
+                            .mt_3()
+                            .text_sm()
+                            .font_features(tabular_nums())
+                            .child(tf(
+                                lang,
+                                "safety.countdown",
+                                &[("seconds", seconds.to_string())],
+                            )),
+                    )
                     .child(
                         div()
                             .mt_4()
@@ -2137,6 +2152,7 @@ impl ChromaApp {
                                 div()
                                     .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
+                                    .font_features(tabular_nums())
                                     .text_color(palette.muted)
                                     .child(self.state.config.profiles.len().to_string()),
                             ),
@@ -2291,13 +2307,18 @@ impl ChromaApp {
                                 .child(
                                     Button::new(SharedString::from(format!("apply-{id}")))
                                         .small()
-                                        .when(!active, |button| button.primary())
+                                        .ghost()
                                         .icon(if active {
                                             IconName::Check
                                         } else {
                                             IconName::Play
                                         })
                                         .label(t(lang, "profiles.activate"))
+                                        .text_color(if active {
+                                            palette.muted
+                                        } else {
+                                            palette.accent
+                                        })
                                         .on_click(cx.listener({
                                             let id = id.clone();
                                             move |this, _, window, cx| {
@@ -2694,18 +2715,18 @@ impl ChromaApp {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .bg(palette.accent_soft)
+                    .bg(palette.card)
                     .border_1()
-                    .border_color(palette.accent.opacity(0.4))
+                    .border_color(palette.border)
                     .child(
                         Icon::new(IconName::Info)
-                            .with_size(px(18.))
+                            .with_size(px(17.))
                             .text_color(palette.accent),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(palette.text)
+                            .text_color(palette.muted)
                             .whitespace_normal()
                             .child(t(lang, "hotkeys.disabledBanner")),
                     ),
@@ -3145,7 +3166,7 @@ impl ChromaApp {
                             .items_center()
                             .gap_2()
                             .flex_shrink_0()
-                            .bg(palette.track)
+                            .bg(palette.card)
                             .border_1()
                             .border_color(palette.border)
                             .child(app_logo(18.))
@@ -3153,6 +3174,7 @@ impl ChromaApp {
                                 div()
                                     .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
+                                    .font_features(tabular_nums())
                                     .text_color(palette.muted)
                                     .whitespace_nowrap()
                                     .child(format!(
@@ -3257,6 +3279,7 @@ impl ChromaApp {
                                 });
                             },
                         ))
+                        .child(hairline(palette))
                         .child(toggle_row(
                             t(lang, "settings.autoUpdateTitle"),
                             t(lang, "settings.autoUpdateBody"),
@@ -3552,29 +3575,48 @@ impl ChromaApp {
                     palette,
                     div()
                         .p_4()
-                        .child(div().text_sm().child(format!(
-                            "{}: {}",
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(info_row(
                             t(lang, "backend.platform"),
-                            self.state.backend.platform
-                        )))
-                        .child(div().text_sm().child(format!(
-                            "{}: {}",
+                            self.state.backend.platform.clone(),
+                            palette,
+                        ))
+                        .child(div().h(px(1.)).bg(palette.hairline))
+                        .child(info_row(
                             t(lang, "backend.gamma"),
                             if self.state.backend.gamma_available {
                                 t(lang, "backend.ready")
                             } else {
                                 t(lang, "backend.unavailable")
-                            }
-                        )))
-                        .child(div().text_sm().whitespace_normal().child(format!(
-                            "{}: {}",
-                            t(lang, "backend.color"),
-                            self.state.backend.gamma_detail
-                        )))
+                            },
+                            palette,
+                        ))
+                        .child(div().h(px(1.)).bg(palette.hairline))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(palette.muted)
+                                        .child(t(lang, "backend.color")),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(palette.text)
+                                        .whitespace_normal()
+                                        .child(self.state.backend.gamma_detail.clone()),
+                                ),
+                        )
                         .when_some(self.state.last_error.clone(), |el, err| {
                             el.child(
                                 div()
-                                    .mt_2()
                                     .text_sm()
                                     .whitespace_normal()
                                     .text_color(palette.danger)
@@ -3596,6 +3638,39 @@ fn temperature_fill(kelvin: u32) -> Rgba {
         b: warm.b + (cool.b - warm.b) * t,
         a: 1.0,
     }
+}
+
+fn tabular_nums() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_string(), 1)]))
+}
+
+fn info_row(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    palette: Palette,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .min_w_0()
+        .child(
+            div()
+                .text_sm()
+                .text_color(palette.muted)
+                .flex_shrink_0()
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .font_features(tabular_nums())
+                .text_color(palette.text)
+                .child(value.into()),
+        )
 }
 
 fn grouped_card(palette: Palette, child: impl IntoElement) -> impl IntoElement {
@@ -3669,7 +3744,8 @@ fn slider_row(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.muted)
+                        .font_features(tabular_nums())
+                        .text_color(palette.text)
                         .flex_shrink_0()
                         .child(value),
                 ),
@@ -3845,6 +3921,7 @@ fn keycap(label: String, palette: Palette) -> gpui_kit::AnyElement {
         .border_color(palette.segment_border)
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
+        .font_features(tabular_nums())
         .text_color(palette.text)
         .child(label)
         .into_any_element()
