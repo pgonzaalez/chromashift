@@ -126,11 +126,6 @@ fn kiri_process_running() -> bool {
     }
 }
 
-#[cfg(not(windows))]
-fn kiri_process_running() -> bool {
-    false
-}
-
 #[cfg(windows)]
 fn kiri_executable() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")?;
