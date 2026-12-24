@@ -19,10 +19,6 @@ pub struct TrayService {
 
 impl TrayService {
     pub fn new(engine: &Engine) -> Self {
-        #[cfg(target_os = "linux")]
-        {
-            let _ = gtk::init();
-        }
         let icon =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_tray(engine).ok()))
                 .ok()
