@@ -1,5 +1,7 @@
 use crate::ui::curve::paint_lut_curve;
-use crate::ui::theme::{apply_theme, minimum_window_size, window_size_for_display, Palette};
+use crate::ui::theme::{
+    apply_theme, minimum_window_size, window_caption_colors, window_size_for_display, Palette,
+};
 use chromashift::autostart::apply_autostart;
 use chromashift::backup::{export_backup, parse_backup};
 use chromashift::engine::Engine;
@@ -154,6 +156,7 @@ pub struct ChromaApp {
     last_applied: Option<(ColorAdjustments, String)>,
     hidden_to_tray: bool,
     applied_theme: AppTheme,
+    applied_window_chrome: Option<AppTheme>,
     last_preview_at: Option<Instant>,
     preview_dirty: bool,
     last_shown_error: Option<String>,
@@ -232,6 +235,7 @@ impl ChromaApp {
             last_applied,
             hidden_to_tray: false,
             applied_theme,
+            applied_window_chrome: None,
             last_preview_at: None,
             preview_dirty: false,
             last_shown_error,
@@ -697,6 +701,31 @@ impl ChromaApp {
             self.applied_theme = theme;
         }
     }
+
+    fn sync_window_chrome(&mut self, window: &Window) {
+        let theme = self.state.config.settings.theme;
+        if self.applied_window_chrome == Some(theme) {
+            return;
+        }
+        let (caption, text) = window_caption_colors(theme);
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(handle) = <Window as HasWindowHandle>::window_handle(window) {
+                if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+                    chromashift::platform::style_window_caption(
+                        win32.hwnd.get(),
+                        theme != AppTheme::Light,
+                        caption,
+                        text,
+                    );
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (caption, text, window);
+        self.applied_window_chrome = Some(theme);
+    }
 }
 
 impl SliderBank {
@@ -808,6 +837,7 @@ impl Focusable for ChromaApp {
 impl Render for ChromaApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_theme(cx);
+        self.sync_window_chrome(window);
         self.sync_sliders(window, cx);
         let lang = self.lang();
         let palette = Palette::from_theme(self.state.config.settings.theme);
@@ -938,9 +968,7 @@ impl ChromaApp {
             .flex_shrink_0()
             .h(px(58.))
             .px_4()
-            .bg(palette.sidebar)
-            .border_b_1()
-            .border_color(palette.border)
+            .bg(palette.canvas)
             .flex()
             .items_center()
             .gap_3()

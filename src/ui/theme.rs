@@ -69,6 +69,17 @@ impl Palette {
     }
 }
 
+/// Caption and caption-text colors (`0xRRGGBB`) for the native title bar.
+/// They match the app's single background and text colors so the caption,
+/// toolbar, and workspace read as one continuous surface.
+pub fn window_caption_colors(theme: AppTheme) -> (u32, u32) {
+    if theme == AppTheme::Light {
+        (0xF2F2F7, 0x1C1C1E)
+    } else {
+        (0x121214, 0xF5F5F7)
+    }
+}
+
 pub fn apply_theme(theme: AppTheme, cx: &mut App) {
     let dark = theme != AppTheme::Light;
     Theme::change(

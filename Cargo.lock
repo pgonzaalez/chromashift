@@ -978,6 +978,7 @@ dependencies = [
  "image",
  "libloading 0.9.1",
  "parking_lot 0.13.0",
+ "raw-window-handle",
  "reqwest",
  "rfd",
  "serde",

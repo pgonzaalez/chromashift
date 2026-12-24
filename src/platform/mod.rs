@@ -102,3 +102,56 @@ pub fn refresh_shell_icons() {
         }
     }
 }
+
+/// Paint the native Windows title bar with the app's own chrome colors so the
+/// caption does not appear as a differently tinted strip above the toolbar.
+/// Colors are `0xRRGGBB`; the call is a no-op where DWM color attributes are
+/// unsupported or off Windows.
+pub fn style_window_caption(hwnd: isize, dark: bool, caption: u32, text: u32) {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use windows::core::BOOL;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+        };
+
+        fn colorref(rgb: u32) -> u32 {
+            let r = (rgb >> 16) & 0xFF;
+            let g = (rgb >> 8) & 0xFF;
+            let b = rgb & 0xFF;
+            r | (g << 8) | (b << 16)
+        }
+
+        let hwnd = HWND(hwnd as *mut c_void);
+        let immersive: BOOL = dark.into();
+        let caption = colorref(caption);
+        let text = colorref(text);
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &immersive as *const _ as *const c_void,
+                std::mem::size_of::<BOOL>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                &caption as *const _ as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TEXT_COLOR,
+                &text as *const _ as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd, dark, caption, text);
+    }
+}
