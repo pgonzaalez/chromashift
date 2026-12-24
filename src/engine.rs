@@ -180,6 +180,52 @@ impl Engine {
         Ok(self.snapshot())
     }
 
+    /// Save a new color configuration into a custom profile and apply it to
+    /// the target display. Built-in profiles are read-only, so their color
+    /// configurations never change.
+    pub fn confirm_profile_color(
+        &self,
+        profile_id: &str,
+        adjustments: ColorAdjustments,
+        display_id: String,
+    ) -> Result<RuntimeState, String> {
+        let mut inner = self.inner.lock();
+        let Some(profile) = inner.config.profile_by_id(profile_id).cloned() else {
+            return Err("Profile not found.".into());
+        };
+        if crate::profiles::is_builtin_profile(&profile) {
+            return Err("Built-in profiles cannot be edited.".into());
+        }
+        inner.previewing = false;
+        disable_bypass_locked(&mut inner)?;
+        let resolved = resolve_connected_target(&inner.gamma.displays(), &display_id);
+        inner.gamma.set_target_display(&resolved)?;
+        inner.config.settings.target_display_id = resolved.clone();
+        let clamped = adjustments.clamped();
+        if let Some(profile) = inner
+            .config
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == profile_id)
+        {
+            profile.adjustments = clamped.clone();
+        }
+        inner.active_profile_id = profile_id.to_string();
+        inner.active_rule_id = None;
+        inner.active_source = ActiveColorSource::Manual;
+        apply_adjustments_to_display_locked(
+            &mut inner,
+            &resolved,
+            &clamped,
+            profile_id,
+            ActiveColorSource::Manual,
+            true,
+        )?;
+        persist_locked(&inner)?;
+        drop(inner);
+        Ok(self.snapshot())
+    }
+
     pub fn confirm_color(
         &self,
         adjustments: ColorAdjustments,
@@ -223,6 +269,16 @@ impl Engine {
         } else {
             ActiveColorSource::Desktop
         };
+        if let Some(profile) = inner
+            .config
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == profile_id)
+        {
+            if !crate::profiles::is_builtin_profile(profile) {
+                profile.adjustments = adjustments.clone().clamped();
+            }
+        }
         inner.active_profile_id = profile_id.clone();
         inner.active_source = source;
         inner.active_rule_id = None;
@@ -859,5 +915,61 @@ mod tests {
             &binding.action,
             crate::models::HotkeyAction::ActivateProfile { profile_id } if profile_id == &id
         )));
+    }
+
+    #[test]
+    fn custom_profile_color_updates_only_that_profile_and_persists() {
+        let _guard = lock_engine_tests();
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, _rx) = Engine::initialize_in(dir.path().to_path_buf()).unwrap();
+        let display = engine.snapshot().backend.displays[0].id.clone();
+        let base_before = engine
+            .config()
+            .profile_by_id("night")
+            .unwrap()
+            .adjustments
+            .clone();
+        let created = crate::profiles::create_custom_profile("Studio", ColorAdjustments::default());
+        let id = created.id.clone();
+        let mut config = engine.config();
+        config.profiles.push(created);
+        engine.save_config(config).unwrap();
+        engine.apply_profile(&id).unwrap();
+
+        let updated = ColorAdjustments {
+            brightness: 0.78,
+            temperature: 5200,
+            vibrance: 24.0,
+            ..ColorAdjustments::default()
+        };
+        let expected = updated.clone().clamped();
+        let state = engine
+            .confirm_profile_color(&id, updated, display.clone())
+            .unwrap();
+        assert_eq!(state.active_profile_id, id);
+        assert_eq!(state.applied_adjustments, expected);
+        let saved = engine.config();
+        assert_eq!(saved.profile_by_id(&id).unwrap().adjustments, expected);
+        assert_eq!(
+            saved.profile_by_id("night").unwrap().adjustments,
+            base_before
+        );
+        assert!(engine
+            .confirm_profile_color("night", ColorAdjustments::default(), display)
+            .is_err());
+
+        let (reloaded, _rx) = Engine::initialize_in(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            reloaded.config().profile_by_id(&id).unwrap().adjustments,
+            expected
+        );
+        assert_eq!(
+            reloaded
+                .config()
+                .profile_by_id("night")
+                .unwrap()
+                .adjustments,
+            base_before
+        );
     }
 }

@@ -13,7 +13,7 @@ use chromashift::models::{
 use chromashift::paths::APP_VERSION;
 use chromashift::profiles::{
     create_custom_profile, delete_custom_profile, duplicate_profile, is_builtin_profile,
-    rename_profile, update_profile_adjustments, PROFILE_ACCENTS,
+    rename_profile, PROFILE_ACCENTS,
 };
 use chromashift::session::{display_title, Session, View};
 use chromashift::tray::{TrayCommand, TrayService};
@@ -533,21 +533,36 @@ impl ChromaApp {
         let previous_profile_id = previous_assignment
             .map(|item| item.profile_id)
             .unwrap_or_default();
-        match self.engine.confirm_color(
-            self.session.draft.clone(),
-            self.session.draft_display_id.clone(),
-        ) {
+        let target_profile = self.editable_profile_for_display(&self.session.draft_display_id);
+        let result = match target_profile.as_deref() {
+            Some(profile_id) => self.engine.confirm_profile_color(
+                profile_id,
+                self.session.draft.clone(),
+                self.session.draft_display_id.clone(),
+            ),
+            None => self.engine.confirm_color(
+                self.session.draft.clone(),
+                self.session.draft_display_id.clone(),
+            ),
+        };
+        match result {
             Ok(state) => {
                 self.preview_dirty = false;
-                let display = state
-                    .backend
-                    .displays
-                    .iter()
-                    .find(|item| item.id == state.applied_display_id);
-                let name = display
-                    .map(|item| item.name.clone())
-                    .unwrap_or_else(|| t(self.lang(), "display.unknown"));
-                window.push_notification(tf(self.lang(), "toast.applied", &[("name", name)]), cx);
+                let toast = if let Some(profile_id) = target_profile.as_deref() {
+                    let name = profile_label(&state, profile_id, self.lang());
+                    tf(self.lang(), "toast.profileApplied", &[("name", name)])
+                } else {
+                    let display = state
+                        .backend
+                        .displays
+                        .iter()
+                        .find(|item| item.id == state.applied_display_id);
+                    let name = display
+                        .map(|item| item.name.clone())
+                        .unwrap_or_else(|| t(self.lang(), "display.unknown"));
+                    tf(self.lang(), "toast.applied", &[("name", name)])
+                };
+                window.push_notification(toast, cx);
                 let applied_draft = self.session.draft.clone();
                 self.session.begin_safety_if_needed(
                     previous_adjustments,
@@ -1899,6 +1914,23 @@ impl ChromaApp {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let profile_name = self
+            .editable_profile_for_display(&self.session.draft_display_id)
+            .and_then(|id| {
+                self.state
+                    .config
+                    .profile_by_id(&id)
+                    .map(|profile| localized_profile_name(&profile.id, &profile.name, lang))
+            });
+        let title = match profile_name.as_ref() {
+            Some(name) => tf(lang, "pending.titleProfile", &[("name", name.clone())]),
+            None => t(lang, "pending.title"),
+        };
+        let confirm_label = if profile_name.is_some() {
+            t(lang, "pending.confirmProfile")
+        } else {
+            t(lang, "pending.confirm")
+        };
         div()
             .w_full()
             .flex_shrink_0()
@@ -1909,7 +1941,7 @@ impl ChromaApp {
             .pt_1()
             .child(
                 div()
-                    .max_w(px(520.))
+                    .max_w(px(560.))
                     .w_full()
                     .min_w_0()
                     .px_4()
@@ -1928,7 +1960,7 @@ impl ChromaApp {
                             .min_w_0()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(t(lang, "pending.title")),
+                            .child(title),
                     )
                     .child(
                         div()
@@ -1949,7 +1981,7 @@ impl ChromaApp {
                                 Button::new("confirm")
                                     .primary()
                                     .icon(IconName::Check)
-                                    .label(t(lang, "pending.confirm"))
+                                    .label(confirm_label)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.confirm_draft(window, cx);
                                         cx.notify();
@@ -2067,13 +2099,42 @@ impl ChromaApp {
         cx.notify();
     }
 
-    fn save_profile_edit(
-        &mut self,
-        id: &str,
-        apply_draft: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn editable_profile_for_display(&self, display_id: &str) -> Option<String> {
+        let assignment = self.state.config.assignment_for(display_id)?;
+        let profile = self.state.config.profile_by_id(&assignment.profile_id)?;
+        if is_builtin_profile(profile) {
+            None
+        } else {
+            Some(profile.id.clone())
+        }
+    }
+
+    fn edit_profile_color(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = self.state.config.profile_by_id(id).cloned() else {
+            return;
+        };
+        if is_builtin_profile(&profile) {
+            window.push_notification(t(self.lang(), "profiles.protected").to_string(), cx);
+            return;
+        }
+        match self.engine.apply_profile(id) {
+            Ok(_) => {
+                self.refresh_from_engine();
+                self.preview_dirty = false;
+                self.session.view = View::Color;
+                self.session.draft = self.state.applied_adjustments.clone();
+                self.session.draft_display_id = self.state.applied_display_id.clone();
+                self.editing_profile = None;
+                self.update_hotkey_suspension();
+                cx.notify();
+            }
+            Err(err) => {
+                window.push_notification(error_toast(self.lang(), &err), cx);
+            }
+        }
+    }
+
+    fn save_profile_edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.edit_profile_name.read(cx).value().trim().to_string();
         if name.is_empty() {
             window.push_notification(t(self.lang(), "profiles.nameRequired").to_string(), cx);
@@ -2081,23 +2142,14 @@ impl ChromaApp {
         }
         let mut config = self.state.config.clone();
         let accent = self.edit_profile_accent.clone();
-        let draft = self.session.draft.clone();
         rename_profile(&mut config.profiles, id, &name);
         if let Some(profile) = config.profiles.iter_mut().find(|item| item.id == id) {
             if !is_builtin_profile(profile) && !accent.trim().is_empty() {
                 profile.accent = accent;
             }
         }
-        if apply_draft {
-            update_profile_adjustments(&mut config.profiles, id, draft);
-        }
         if self.persist(config) {
-            let key = if apply_draft {
-                "profiles.updatedDraft"
-            } else {
-                "profiles.updated"
-            };
-            window.push_notification(t(self.lang(), key).to_string(), cx);
+            window.push_notification(t(self.lang(), "profiles.updated").to_string(), cx);
         } else {
             window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
         }
@@ -2182,19 +2234,46 @@ impl ChromaApp {
                                 .label(t(lang, "profiles.save"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     let name = this.profile_name.read(cx).value().to_string();
+                                    let created =
+                                        create_custom_profile(&name, this.session.draft.clone());
+                                    let created_id = created.id.clone();
+                                    let created_name = created.name.clone();
                                     let mut config = this.state.config.clone();
-                                    config.profiles.push(create_custom_profile(
-                                        &name,
-                                        this.session.draft.clone(),
-                                    ));
+                                    config.profiles.push(created);
                                     if this.persist(config) {
                                         this.profile_name.update(cx, |state, cx| {
                                             state.set_value("", window, cx);
                                         });
-                                        window.push_notification(
-                                            t(this.lang(), "toast.profileSaved").to_string(),
-                                            cx,
-                                        );
+                                        let draft = this.session.draft.clone();
+                                        let display_id = this.session.draft_display_id.clone();
+                                        match this.engine.confirm_profile_color(
+                                            &created_id,
+                                            draft,
+                                            display_id,
+                                        ) {
+                                            Ok(state) => {
+                                                this.preview_dirty = false;
+                                                this.state = state;
+                                                this.session.draft =
+                                                    this.state.applied_adjustments.clone();
+                                                this.session.draft_display_id =
+                                                    this.state.applied_display_id.clone();
+                                                window.push_notification(
+                                                    tf(
+                                                        this.lang(),
+                                                        "toast.profileCreated",
+                                                        &[("name", created_name)],
+                                                    ),
+                                                    cx,
+                                                );
+                                            }
+                                            Err(err) => {
+                                                window.push_notification(
+                                                    error_toast(this.lang(), &err),
+                                                    cx,
+                                                );
+                                            }
+                                        }
                                     } else {
                                         window.push_notification(
                                             t(this.lang(), "toast.error").to_string(),
@@ -2289,13 +2368,38 @@ impl ChromaApp {
                                                     )
                                                 }),
                                         )
-                                        .child(div().text_xs().text_color(palette.muted).child(
-                                            if builtin {
+                                        .child({
+                                            let summary = if builtin {
                                                 t(lang, "profiles.builtin")
                                             } else {
-                                                t(lang, "profiles.custom")
-                                            },
-                                        )),
+                                                tf(
+                                                    lang,
+                                                    "profiles.summary",
+                                                    &[
+                                                        (
+                                                            "brightness",
+                                                            format!(
+                                                                "{:.0}",
+                                                                profile.adjustments.brightness
+                                                                    * 100.0
+                                                            ),
+                                                        ),
+                                                        (
+                                                            "temperature",
+                                                            profile
+                                                                .adjustments
+                                                                .temperature
+                                                                .to_string(),
+                                                        ),
+                                                    ],
+                                                )
+                                            };
+                                            div()
+                                                .text_xs()
+                                                .font_features(tabular_nums())
+                                                .text_color(palette.muted)
+                                                .child(summary)
+                                        }),
                                 ),
                         )
                         .child(
@@ -2325,13 +2429,11 @@ impl ChromaApp {
                                                 match this.engine.apply_profile(&id) {
                                                     Ok(_) => {
                                                         this.refresh_from_engine();
-                                                        if let Some(profile) =
-                                                            this.state.config.profile_by_id(&id)
-                                                        {
-                                                            this.session.set_draft(
-                                                                profile.adjustments.clone(),
-                                                            );
-                                                        }
+                                                        this.preview_dirty = false;
+                                                        this.session.draft =
+                                                            this.state.applied_adjustments.clone();
+                                                        this.session.draft_display_id =
+                                                            this.state.applied_display_id.clone();
                                                         this.session.view = View::Color;
                                                     }
                                                     Err(err) => {
@@ -2347,6 +2449,20 @@ impl ChromaApp {
                                 )
                                 .when(!builtin, |el| {
                                     el.child(
+                                        Button::new(SharedString::from(format!("color-{id}")))
+                                            .small()
+                                            .ghost()
+                                            .icon(IconName::Palette)
+                                            .label(t(lang, "profiles.color"))
+                                            .text_color(palette.accent)
+                                            .on_click(cx.listener({
+                                                let id = id.clone();
+                                                move |this, _, window, cx| {
+                                                    this.edit_profile_color(&id, window, cx);
+                                                }
+                                            })),
+                                    )
+                                    .child(
                                         Button::new(SharedString::from(format!("edit-{id}")))
                                             .small()
                                             .ghost()
@@ -2458,10 +2574,9 @@ impl ChromaApp {
                                         .into_any_element()
                                 });
                             let save_id = id.clone();
-                            let draft_id = id.clone();
+                            let color_id = id.clone();
                             let cancel_id = id.clone();
                             let editing_id = id.clone();
-                            let current_id = id.clone();
                             el.child(hairline(palette)).child(
                                 div()
                                     .px_4()
@@ -2503,22 +2618,23 @@ impl ChromaApp {
                                                 .on_click(cx.listener(
                                                     move |this, _, window, cx| {
                                                         this.save_profile_edit(
-                                                            &save_id, false, window, cx,
+                                                            &save_id, window, cx,
                                                         );
                                                     },
                                                 )),
                                             )
                                             .child(
                                                 Button::new(SharedString::from(format!(
-                                                    "draft-edit-{current_id}"
+                                                    "color-edit-{color_id}"
                                                 )))
                                                 .small()
-                                                .icon(IconName::RefreshCw)
-                                                .label(t(lang, "profiles.update"))
+                                                .icon(IconName::Palette)
+                                                .label(t(lang, "profiles.color"))
+                                                .text_color(palette.accent)
                                                 .on_click(cx.listener(
                                                     move |this, _, window, cx| {
-                                                        this.save_profile_edit(
-                                                            &draft_id, true, window, cx,
+                                                        this.edit_profile_color(
+                                                            &color_id, window, cx,
                                                         );
                                                     },
                                                 )),
