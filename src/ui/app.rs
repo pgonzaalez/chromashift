@@ -148,6 +148,8 @@ pub struct ChromaApp {
     edit_profile_name: Entity<InputState>,
     editing_profile: Option<String>,
     edit_profile_accent: String,
+    edit_profile_adjustments: ColorAdjustments,
+    profile_sliders: SliderBank,
     hotkeys: HotkeyService,
     hotkeys_suspended: bool,
     recording_hotkey: Option<String>,
@@ -194,6 +196,7 @@ impl ChromaApp {
         let sliders = SliderBank::from_adjustments(&session.draft, cx);
         let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre"));
         let edit_profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre"));
+        let profile_sliders = SliderBank::from_adjustments(&ColorAdjustments::default(), cx);
         let mut hotkeys = HotkeyService::new();
         let hotkeys_suspended = session.view == View::Keys;
         if !hotkeys_suspended {
@@ -227,6 +230,8 @@ impl ChromaApp {
             edit_profile_name,
             editing_profile: None,
             edit_profile_accent: PROFILE_ACCENTS[0].to_string(),
+            edit_profile_adjustments: ColorAdjustments::default(),
+            profile_sliders,
             hotkeys,
             hotkeys_suspended,
             recording_hotkey: None,
@@ -249,6 +254,7 @@ impl ChromaApp {
             _subscriptions: Vec::new(),
         };
         app.bind_sliders(window, cx);
+        app.bind_profile_sliders(window, cx);
         app.start_background(cx);
         window.focus(&app.focus_handle, cx);
         app
@@ -280,6 +286,138 @@ impl ChromaApp {
                 },
             ));
         }
+    }
+
+    fn bind_profile_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pairs: [(Entity<SliderState>, SliderField); 11] = [
+            (
+                self.profile_sliders.brightness.clone(),
+                SliderField::Brightness,
+            ),
+            (self.profile_sliders.contrast.clone(), SliderField::Contrast),
+            (self.profile_sliders.gamma.clone(), SliderField::Gamma),
+            (
+                self.profile_sliders.temperature.clone(),
+                SliderField::Temperature,
+            ),
+            (self.profile_sliders.vibrance.clone(), SliderField::Vibrance),
+            (self.profile_sliders.gain_r.clone(), SliderField::GainR),
+            (self.profile_sliders.gain_g.clone(), SliderField::GainG),
+            (self.profile_sliders.gain_b.clone(), SliderField::GainB),
+            (self.profile_sliders.gamma_r.clone(), SliderField::GammaR),
+            (self.profile_sliders.gamma_g.clone(), SliderField::GammaG),
+            (self.profile_sliders.gamma_b.clone(), SliderField::GammaB),
+        ];
+        for (entity, field) in pairs {
+            self._subscriptions.push(cx.subscribe_in(
+                &entity,
+                window,
+                move |this, _, event: &SliderEvent, window, cx| {
+                    if let SliderEvent::Change(value) = event {
+                        this.apply_profile_slider(field, value.start(), window, cx);
+                        cx.notify();
+                    }
+                },
+            ));
+        }
+    }
+
+    fn apply_profile_slider(
+        &mut self,
+        field: SliderField,
+        value: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.edit_profile_adjustments.clone();
+        match field {
+            SliderField::Brightness => next.brightness = value / 100.0,
+            SliderField::Contrast => next.contrast = value / 100.0,
+            SliderField::Gamma => next.gamma = value / 100.0,
+            SliderField::Temperature => next.temperature = value.round() as u32,
+            SliderField::Vibrance => next.vibrance = value,
+            SliderField::GainR => next.gain_r = value / 100.0,
+            SliderField::GainG => next.gain_g = value / 100.0,
+            SliderField::GainB => next.gain_b = value / 100.0,
+            SliderField::GammaR => next.gamma_r = value / 100.0,
+            SliderField::GammaG => next.gamma_g = value / 100.0,
+            SliderField::GammaB => next.gamma_b = value / 100.0,
+        }
+        self.edit_profile_adjustments = next.clamped();
+        self.preview_dirty = true;
+        self.flush_preview(Some(window), cx);
+    }
+
+    fn set_edit_profile_adjustments(
+        &mut self,
+        next: ColorAdjustments,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_profile_adjustments = next.clamped();
+        self.sync_profile_sliders(window, cx);
+        self.preview_dirty = true;
+        self.flush_preview(Some(window), cx);
+    }
+
+    fn sync_profile_sliders(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = &self.edit_profile_adjustments;
+        set_slider(
+            &self.profile_sliders.brightness,
+            draft.brightness * 100.0,
+            window,
+            cx,
+        );
+        set_slider(
+            &self.profile_sliders.contrast,
+            draft.contrast * 100.0,
+            window,
+            cx,
+        );
+        set_slider(&self.profile_sliders.gamma, draft.gamma * 100.0, window, cx);
+        set_slider(
+            &self.profile_sliders.temperature,
+            draft.temperature as f32,
+            window,
+            cx,
+        );
+        set_slider(&self.profile_sliders.vibrance, draft.vibrance, window, cx);
+        set_slider(
+            &self.profile_sliders.gain_r,
+            draft.gain_r * 100.0,
+            window,
+            cx,
+        );
+        set_slider(
+            &self.profile_sliders.gain_g,
+            draft.gain_g * 100.0,
+            window,
+            cx,
+        );
+        set_slider(
+            &self.profile_sliders.gain_b,
+            draft.gain_b * 100.0,
+            window,
+            cx,
+        );
+        set_slider(
+            &self.profile_sliders.gamma_r,
+            draft.gamma_r * 100.0,
+            window,
+            cx,
+        );
+        set_slider(
+            &self.profile_sliders.gamma_g,
+            draft.gamma_g * 100.0,
+            window,
+            cx,
+        );
+        set_slider(
+            &self.profile_sliders.gamma_b,
+            draft.gamma_b * 100.0,
+            window,
+            cx,
+        );
     }
 
     fn start_background(&mut self, cx: &mut Context<Self>) {
@@ -431,10 +569,15 @@ impl ChromaApp {
         if !due {
             return;
         }
-        match self.engine.preview_adjustments(
-            self.session.draft.clone(),
-            self.session.draft_display_id.clone(),
-        ) {
+        let adjustments = if self.editing_profile.is_some() {
+            self.edit_profile_adjustments.clone()
+        } else {
+            self.session.draft.clone()
+        };
+        match self
+            .engine
+            .preview_adjustments(adjustments, self.session.draft_display_id.clone())
+        {
             Ok(state) => {
                 self.last_preview_at = Some(Instant::now());
                 self.preview_dirty = false;
@@ -533,36 +676,21 @@ impl ChromaApp {
         let previous_profile_id = previous_assignment
             .map(|item| item.profile_id)
             .unwrap_or_default();
-        let target_profile = self.editable_profile_for_display(&self.session.draft_display_id);
-        let result = match target_profile.as_deref() {
-            Some(profile_id) => self.engine.confirm_profile_color(
-                profile_id,
-                self.session.draft.clone(),
-                self.session.draft_display_id.clone(),
-            ),
-            None => self.engine.confirm_color(
-                self.session.draft.clone(),
-                self.session.draft_display_id.clone(),
-            ),
-        };
-        match result {
+        match self.engine.confirm_color(
+            self.session.draft.clone(),
+            self.session.draft_display_id.clone(),
+        ) {
             Ok(state) => {
                 self.preview_dirty = false;
-                let toast = if let Some(profile_id) = target_profile.as_deref() {
-                    let name = profile_label(&state, profile_id, self.lang());
-                    tf(self.lang(), "toast.profileApplied", &[("name", name)])
-                } else {
-                    let display = state
-                        .backend
-                        .displays
-                        .iter()
-                        .find(|item| item.id == state.applied_display_id);
-                    let name = display
-                        .map(|item| item.name.clone())
-                        .unwrap_or_else(|| t(self.lang(), "display.unknown"));
-                    tf(self.lang(), "toast.applied", &[("name", name)])
-                };
-                window.push_notification(toast, cx);
+                let display = state
+                    .backend
+                    .displays
+                    .iter()
+                    .find(|item| item.id == state.applied_display_id);
+                let name = display
+                    .map(|item| item.name.clone())
+                    .unwrap_or_else(|| t(self.lang(), "display.unknown"));
+                window.push_notification(tf(self.lang(), "toast.applied", &[("name", name)]), cx);
                 let applied_draft = self.session.draft.clone();
                 self.session.begin_safety_if_needed(
                     previous_adjustments,
@@ -1069,6 +1197,9 @@ impl ChromaApp {
                             }))
                             .child(t(lang, key).to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                if view != View::Profiles && this.editing_profile.is_some() {
+                                    this.cancel_edit_profile(cx);
+                                }
                                 this.session.view = view;
                                 if view != View::Keys {
                                     this.recording_hotkey = None;
@@ -1503,39 +1634,7 @@ impl ChromaApp {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let presets = [
-            ("preset.neutral", ColorAdjustments::default(), rgb(0x8E8E93)),
-            (
-                "preset.night",
-                ColorAdjustments {
-                    brightness: 0.86,
-                    temperature: 4200,
-                    vibrance: 8.0,
-                    ..ColorAdjustments::default()
-                },
-                rgb(0xFF9F0A),
-            ),
-            (
-                "preset.gaming",
-                ColorAdjustments {
-                    contrast: 1.12,
-                    gamma: 1.05,
-                    vibrance: 70.0,
-                    ..ColorAdjustments::default()
-                },
-                rgb(0x30D158),
-            ),
-            (
-                "preset.cinema",
-                ColorAdjustments {
-                    contrast: 1.08,
-                    temperature: 5600,
-                    vibrance: 42.0,
-                    ..ColorAdjustments::default()
-                },
-                rgb(0xBF5AF2),
-            ),
-        ];
+        let presets = color_presets();
         let draft = self.session.draft.clone();
         div()
             .flex()
@@ -1670,7 +1769,7 @@ impl ChromaApp {
                     format!("{:.0}%", draft.gain_r * 100.0),
                     &self.sliders.gain_r,
                     palette,
-                    rgb(0xFF453A),
+                    rgb(0xFF625A),
                 ))
                 .child(hairline(palette))
                 .child(slider_row(
@@ -1686,7 +1785,7 @@ impl ChromaApp {
                     format!("{:.0}%", draft.gain_b * 100.0),
                     &self.sliders.gain_b,
                     palette,
-                    rgb(0x0A84FF),
+                    rgb(0x5B9DFF),
                 ))
                 .child(hairline(palette))
                 .child(
@@ -1719,7 +1818,7 @@ impl ChromaApp {
                             format!("{:.2}", draft.gamma_r),
                             &self.sliders.gamma_r,
                             palette,
-                            rgb(0xFF453A),
+                            rgb(0xFF625A),
                         ))
                         .child(hairline(palette))
                         .child(slider_row(
@@ -1735,7 +1834,7 @@ impl ChromaApp {
                             format!("{:.2}", draft.gamma_b),
                             &self.sliders.gamma_b,
                             palette,
-                            rgb(0x0A84FF),
+                            rgb(0x5B9DFF),
                         ))
                 }),
         )
@@ -1914,23 +2013,8 @@ impl ChromaApp {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let profile_name = self
-            .editable_profile_for_display(&self.session.draft_display_id)
-            .and_then(|id| {
-                self.state
-                    .config
-                    .profile_by_id(&id)
-                    .map(|profile| localized_profile_name(&profile.id, &profile.name, lang))
-            });
-        let title = match profile_name.as_ref() {
-            Some(name) => tf(lang, "pending.titleProfile", &[("name", name.clone())]),
-            None => t(lang, "pending.title"),
-        };
-        let confirm_label = if profile_name.is_some() {
-            t(lang, "pending.confirmProfile")
-        } else {
-            t(lang, "pending.confirm")
-        };
+        let title = t(lang, "pending.title");
+        let confirm_label = t(lang, "pending.confirm");
         div()
             .w_full()
             .flex_shrink_0()
@@ -2086,52 +2170,27 @@ impl ChromaApp {
         let Some(profile) = self.state.config.profile_by_id(id).cloned() else {
             return;
         };
+        if self.editing_profile.is_some() {
+            self.cancel_edit_profile(cx);
+        }
         self.editing_profile = Some(id.to_string());
         self.edit_profile_accent = profile.accent.clone();
+        self.edit_profile_adjustments = profile.adjustments.clone();
         self.edit_profile_name.update(cx, |state, cx| {
             state.set_value(profile.name.clone(), window, cx);
         });
+        self.sync_profile_sliders(window, cx);
         cx.notify();
     }
 
     fn cancel_edit_profile(&mut self, cx: &mut Context<Self>) {
+        if self.editing_profile.is_some() {
+            let _ = self.engine.end_preview();
+            self.preview_dirty = false;
+            self.refresh_from_engine();
+        }
         self.editing_profile = None;
         cx.notify();
-    }
-
-    fn editable_profile_for_display(&self, display_id: &str) -> Option<String> {
-        let assignment = self.state.config.assignment_for(display_id)?;
-        let profile = self.state.config.profile_by_id(&assignment.profile_id)?;
-        if is_builtin_profile(profile) {
-            None
-        } else {
-            Some(profile.id.clone())
-        }
-    }
-
-    fn edit_profile_color(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(profile) = self.state.config.profile_by_id(id).cloned() else {
-            return;
-        };
-        if is_builtin_profile(&profile) {
-            window.push_notification(t(self.lang(), "profiles.protected").to_string(), cx);
-            return;
-        }
-        match self.engine.apply_profile(id) {
-            Ok(_) => {
-                self.refresh_from_engine();
-                self.preview_dirty = false;
-                self.session.view = View::Color;
-                self.session.draft = self.state.applied_adjustments.clone();
-                self.session.draft_display_id = self.state.applied_display_id.clone();
-                self.editing_profile = None;
-                self.update_hotkey_suspension();
-                cx.notify();
-            }
-            Err(err) => {
-                window.push_notification(error_toast(self.lang(), &err), cx);
-            }
-        }
     }
 
     fn save_profile_edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -2140,21 +2199,302 @@ impl ChromaApp {
             window.push_notification(t(self.lang(), "profiles.nameRequired").to_string(), cx);
             return;
         }
+        let _ = self.engine.end_preview();
+        self.preview_dirty = false;
         let mut config = self.state.config.clone();
         let accent = self.edit_profile_accent.clone();
+        let adjustments = self.edit_profile_adjustments.clone().clamped();
+        let was_active = self.state.active_profile_id == id;
         rename_profile(&mut config.profiles, id, &name);
         if let Some(profile) = config.profiles.iter_mut().find(|item| item.id == id) {
-            if !is_builtin_profile(profile) && !accent.trim().is_empty() {
-                profile.accent = accent;
+            if !is_builtin_profile(profile) {
+                if !accent.trim().is_empty() {
+                    profile.accent = accent;
+                }
+                profile.adjustments = adjustments.clone();
             }
         }
         if self.persist(config) {
-            window.push_notification(t(self.lang(), "profiles.updated").to_string(), cx);
+            if was_active {
+                match self.engine.confirm_profile_color(
+                    id,
+                    adjustments,
+                    self.state.applied_display_id.clone(),
+                ) {
+                    Ok(state) => {
+                        self.state = state;
+                        self.session.draft = self.state.applied_adjustments.clone();
+                        self.session.draft_display_id = self.state.applied_display_id.clone();
+                        window
+                            .push_notification(t(self.lang(), "profiles.updated").to_string(), cx);
+                    }
+                    Err(err) => {
+                        window.push_notification(error_toast(self.lang(), &err), cx);
+                    }
+                }
+            } else {
+                self.refresh_from_engine();
+                window.push_notification(t(self.lang(), "profiles.updated").to_string(), cx);
+            }
         } else {
             window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
         }
         self.editing_profile = None;
         cx.notify();
+    }
+
+    fn render_profile_editor_controls(
+        &self,
+        lang: AppLanguage,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let draft = self.edit_profile_adjustments.clone();
+        let presets = color_presets();
+        let red = rgb(0xFF625A);
+        let green = rgb(0x30D158);
+        let blue = rgb(0x5B9DFF);
+        let slider_card = |child: AnyElement| {
+            div()
+                .flex_1()
+                .min_w(px(280.))
+                .rounded(px(12.))
+                .bg(palette.canvas)
+                .border_1()
+                .border_color(palette.border)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(child)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w_full()
+            .min_w_0()
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.muted)
+                    .child(t(lang, "profiles.colorConfig").to_uppercase()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(presets.into_iter().map(|(key, adjustments, color)| {
+                        let selected = adjustments == self.edit_profile_adjustments;
+                        let next = adjustments.clone();
+                        div()
+                            .id(SharedString::from(format!("profile-preset-{key}")))
+                            .h(px(34.))
+                            .px_3()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .bg(if selected {
+                                palette.card_alt
+                            } else {
+                                palette.canvas
+                            })
+                            .border_1()
+                            .border_color(if selected {
+                                palette.accent.opacity(0.65)
+                            } else {
+                                palette.border
+                            })
+                            .hover(move |style| {
+                                style
+                                    .bg(palette.card_alt)
+                                    .border_color(palette.accent.opacity(0.5))
+                            })
+                            .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(color))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(palette.text)
+                                    .child(t(lang, key)),
+                            )
+                            .when(selected, |el| {
+                                el.child(
+                                    Icon::new(IconName::Check)
+                                        .with_size(px(13.))
+                                        .text_color(palette.accent),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_edit_profile_adjustments(next.clone(), window, cx);
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_4()
+                    .w_full()
+                    .min_w_0()
+                    .child(slider_card(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(slider_row(
+                                t(lang, "color.brightness"),
+                                format!("{:.0}%", draft.brightness * 100.0),
+                                &self.profile_sliders.brightness,
+                                palette,
+                                palette.fill,
+                            ))
+                            .child(hairline(palette))
+                            .child(slider_row(
+                                t(lang, "color.contrast"),
+                                format!("{:.0}%", draft.contrast * 100.0),
+                                &self.profile_sliders.contrast,
+                                palette,
+                                palette.fill,
+                            ))
+                            .child(hairline(palette))
+                            .child(slider_row(
+                                t(lang, "color.gamma"),
+                                format!("{:.2}", draft.gamma),
+                                &self.profile_sliders.gamma,
+                                palette,
+                                palette.fill,
+                            ))
+                            .child(hairline(palette))
+                            .child(slider_row(
+                                t(lang, "color.temperature"),
+                                format!("{} K", draft.temperature),
+                                &self.profile_sliders.temperature,
+                                palette,
+                                temperature_fill(draft.temperature),
+                            ))
+                            .child(hairline(palette))
+                            .child(slider_row(
+                                t(lang, "color.vibrance"),
+                                format!("{:.0}%", draft.vibrance),
+                                &self.profile_sliders.vibrance,
+                                palette,
+                                palette.fill,
+                            ))
+                            .child(hairline(palette))
+                            .child(
+                                div()
+                                    .px_4()
+                                    .py_3()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .min_w_0()
+                                            .child(t(lang, "color.perChannel")),
+                                    )
+                                    .child(pill_toggle(
+                                        "profile-per-channel",
+                                        draft.per_channel_gamma,
+                                        palette,
+                                        cx.listener(|this, _, window, cx| {
+                                            let mut next = this.edit_profile_adjustments.clone();
+                                            next.per_channel_gamma = !next.per_channel_gamma;
+                                            this.set_edit_profile_adjustments(next, window, cx);
+                                            cx.notify();
+                                        }),
+                                    )),
+                            )
+                            .into_any_element(),
+                    ))
+                    .child(slider_card(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .px_4()
+                                    .pt_3()
+                                    .pb_1()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.muted)
+                                    .child(t(lang, "section.gain").to_uppercase()),
+                            )
+                            .child(slider_row(
+                                t(lang, "color.gainR"),
+                                format!("{:.0}%", draft.gain_r * 100.0),
+                                &self.profile_sliders.gain_r,
+                                palette,
+                                red,
+                            ))
+                            .child(hairline(palette))
+                            .child(slider_row(
+                                t(lang, "color.gainG"),
+                                format!("{:.0}%", draft.gain_g * 100.0),
+                                &self.profile_sliders.gain_g,
+                                palette,
+                                green,
+                            ))
+                            .child(hairline(palette))
+                            .child(slider_row(
+                                t(lang, "color.gainB"),
+                                format!("{:.0}%", draft.gain_b * 100.0),
+                                &self.profile_sliders.gain_b,
+                                palette,
+                                blue,
+                            ))
+                            .when(draft.per_channel_gamma, |el| {
+                                el.child(hairline(palette))
+                                    .child(
+                                        div()
+                                            .px_4()
+                                            .pt_3()
+                                            .pb_1()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(palette.muted)
+                                            .child(t(lang, "color.perChannel").to_uppercase()),
+                                    )
+                                    .child(slider_row(
+                                        t(lang, "color.red"),
+                                        format!("{:.2}", draft.gamma_r),
+                                        &self.profile_sliders.gamma_r,
+                                        palette,
+                                        red,
+                                    ))
+                                    .child(hairline(palette))
+                                    .child(slider_row(
+                                        t(lang, "color.green"),
+                                        format!("{:.2}", draft.gamma_g),
+                                        &self.profile_sliders.gamma_g,
+                                        palette,
+                                        green,
+                                    ))
+                                    .child(hairline(palette))
+                                    .child(slider_row(
+                                        t(lang, "color.blue"),
+                                        format!("{:.2}", draft.gamma_b),
+                                        &self.profile_sliders.gamma_b,
+                                        palette,
+                                        blue,
+                                    ))
+                            })
+                            .into_any_element(),
+                    )),
+            )
     }
 
     fn render_profiles(
@@ -2233,6 +2573,9 @@ impl ChromaApp {
                                 .icon(IconName::Save)
                                 .label(t(lang, "profiles.save"))
                                 .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.editing_profile.is_some() {
+                                        this.cancel_edit_profile(cx);
+                                    }
                                     let name = this.profile_name.read(cx).value().to_string();
                                     let created =
                                         create_custom_profile(&name, this.session.draft.clone());
@@ -2434,7 +2777,6 @@ impl ChromaApp {
                                                             this.state.applied_adjustments.clone();
                                                         this.session.draft_display_id =
                                                             this.state.applied_display_id.clone();
-                                                        this.session.view = View::Color;
                                                     }
                                                     Err(err) => {
                                                         window.push_notification(
@@ -2449,20 +2791,6 @@ impl ChromaApp {
                                 )
                                 .when(!builtin, |el| {
                                     el.child(
-                                        Button::new(SharedString::from(format!("color-{id}")))
-                                            .small()
-                                            .ghost()
-                                            .icon(IconName::Palette)
-                                            .label(t(lang, "profiles.color"))
-                                            .text_color(palette.accent)
-                                            .on_click(cx.listener({
-                                                let id = id.clone();
-                                                move |this, _, window, cx| {
-                                                    this.edit_profile_color(&id, window, cx);
-                                                }
-                                            })),
-                                    )
-                                    .child(
                                         Button::new(SharedString::from(format!("edit-{id}")))
                                             .small()
                                             .ghost()
@@ -2519,7 +2847,7 @@ impl ChromaApp {
                                                     if this.editing_profile.as_deref()
                                                         == Some(id.as_str())
                                                     {
-                                                        this.editing_profile = None;
+                                                        this.cancel_edit_profile(cx);
                                                     }
                                                     this.persist(config);
                                                     window.push_notification(
@@ -2574,7 +2902,6 @@ impl ChromaApp {
                                         .into_any_element()
                                 });
                             let save_id = id.clone();
-                            let color_id = id.clone();
                             let cancel_id = id.clone();
                             let editing_id = id.clone();
                             el.child(hairline(palette)).child(
@@ -2601,6 +2928,7 @@ impl ChromaApp {
                                                 div().flex().flex_wrap().gap_2().children(swatches),
                                             ),
                                     )
+                                    .child(self.render_profile_editor_controls(lang, palette, cx))
                                     .child(
                                         div()
                                             .flex()
@@ -2619,22 +2947,6 @@ impl ChromaApp {
                                                     move |this, _, window, cx| {
                                                         this.save_profile_edit(
                                                             &save_id, window, cx,
-                                                        );
-                                                    },
-                                                )),
-                                            )
-                                            .child(
-                                                Button::new(SharedString::from(format!(
-                                                    "color-edit-{color_id}"
-                                                )))
-                                                .small()
-                                                .icon(IconName::Palette)
-                                                .label(t(lang, "profiles.color"))
-                                                .text_color(palette.accent)
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.edit_profile_color(
-                                                            &color_id, window, cx,
                                                         );
                                                     },
                                                 )),
@@ -3742,6 +4054,42 @@ impl ChromaApp {
                 ),
             ))
     }
+}
+
+fn color_presets() -> [(&'static str, ColorAdjustments, Rgba); 4] {
+    [
+        ("preset.neutral", ColorAdjustments::default(), rgb(0x8E8E93)),
+        (
+            "preset.night",
+            ColorAdjustments {
+                brightness: 0.86,
+                temperature: 4200,
+                vibrance: 8.0,
+                ..ColorAdjustments::default()
+            },
+            rgb(0xFF9F0A),
+        ),
+        (
+            "preset.gaming",
+            ColorAdjustments {
+                contrast: 1.12,
+                gamma: 1.05,
+                vibrance: 70.0,
+                ..ColorAdjustments::default()
+            },
+            rgb(0x30D158),
+        ),
+        (
+            "preset.cinema",
+            ColorAdjustments {
+                contrast: 1.08,
+                temperature: 5600,
+                vibrance: 42.0,
+                ..ColorAdjustments::default()
+            },
+            rgb(0xBF5AF2),
+        ),
+    ]
 }
 
 fn temperature_fill(kelvin: u32) -> Rgba {
