@@ -45,7 +45,7 @@ pub fn parse_hotkey(accelerator: &str) -> Result<HotKey, String> {
             "ctrl" | "control" | "ctl" => mods |= Modifiers::CONTROL,
             "alt" | "option" => mods |= Modifiers::ALT,
             "shift" => mods |= Modifiers::SHIFT,
-            "win" | "super" | "meta" | "cmd" | "command" => mods |= Modifiers::SUPER,
+            "win" | "super" | "meta" | "cmd" | "command" => mods |= Modifiers::META,
             other => {
                 code = Some(parse_code(other)?);
             }
