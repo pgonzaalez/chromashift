@@ -41,6 +41,7 @@ pwsh -File packaging\build-installer.ps1
 - Keep pull requests focused. Describe the user-visible change and any security impact.
 - Add or update unit tests for logic changes (color math, profiles, updater, config, shell integration).
 - Never commit secrets, tokens, signing keys, or personal paths.
+- Credit only human contributors: do not add AI/assistant co-author trailers or generated-by lines to commits, pull requests, or release notes.
 - Update `README.md` or `SECURITY.md` when behavior or the security model changes.
 - Releases are cut by pushing a `vMAJOR.MINOR.PATCH` tag that matches `Cargo.toml`; do not change versions in unrelated pull requests.
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in public issues or pull requests.
