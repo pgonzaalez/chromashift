@@ -27,6 +27,7 @@ use gpui_kit::component::{
     input::{Input, InputState},
     popover::{Popover, PopoverState},
     slider::{Slider, SliderEvent, SliderState},
+    spinner::Spinner,
     switch::Switch,
     Disableable, Icon, Selectable, Sizable, WindowExt,
 };
@@ -121,7 +122,6 @@ fn env_pixels(name: &str) -> Option<Pixels> {
 struct UpdateTaskResult {
     check: GithubUpdateCheck,
     installer: Option<std::path::PathBuf>,
-    install_requested: bool,
     error: Option<String>,
 }
 
@@ -158,7 +158,8 @@ pub struct ChromaApp {
     foreground_rx: Receiver<chromashift::models::ForegroundApp>,
     update: Option<GithubUpdateCheck>,
     checking_update: bool,
-    installing_update: bool,
+    downloading_update: bool,
+    pending_installer: Option<std::path::PathBuf>,
     update_banner_dismissed: bool,
     update_error: Option<String>,
     update_rx: Option<Receiver<UpdateTaskResult>>,
@@ -240,7 +241,8 @@ impl ChromaApp {
             foreground_rx,
             update: None,
             checking_update: false,
-            installing_update: false,
+            downloading_update: false,
+            pending_installer: None,
             update_banner_dismissed: false,
             update_error: None,
             update_rx: None,
@@ -729,7 +731,7 @@ impl ChromaApp {
     /// Only checks GitHub Releases in the background. Downloads and installs
     /// happen exclusively after the user presses the update button.
     fn start_update_check(&mut self, cx: &mut Context<Self>) {
-        if self.checking_update || self.installing_update {
+        if self.checking_update || self.downloading_update {
             return;
         }
         self.checking_update = true;
@@ -743,14 +745,13 @@ impl ChromaApp {
             let _ = tx.send(UpdateTaskResult {
                 check,
                 installer: None,
-                install_requested: false,
                 error: None,
             });
         });
     }
 
     fn start_update_install(&mut self, cx: &mut Context<Self>) {
-        if self.checking_update || self.installing_update {
+        if self.checking_update || self.downloading_update || self.pending_installer.is_some() {
             return;
         }
         let Some(check) = self.update.clone() else {
@@ -772,7 +773,8 @@ impl ChromaApp {
             cx.notify();
             return;
         };
-        self.installing_update = true;
+        self.downloading_update = true;
+        self.update_banner_dismissed = false;
         self.update_error = None;
         cx.notify();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -789,7 +791,6 @@ impl ChromaApp {
             let _ = tx.send(UpdateTaskResult {
                 check,
                 installer,
-                install_requested: true,
                 error,
             });
         });
@@ -804,19 +805,29 @@ impl ChromaApp {
         };
         self.update_rx = None;
         self.checking_update = false;
+        self.downloading_update = false;
         self.update = Some(result.check);
         self.update_error = result.error;
-        self.installing_update = false;
-        if result.install_requested {
-            if let Some(installer) = result.installer {
-                self.installing_update = true;
-                if let Err(err) = self.begin_install(&installer, cx) {
-                    self.installing_update = false;
-                    self.update_error = Some(err);
-                }
-            }
+        if let Some(installer) = result.installer {
+            // The update is staged and verified. Never restart on our own:
+            // the user presses "Restart to update" when they are ready.
+            self.pending_installer = Some(installer);
+            self.update_banner_dismissed = false;
         }
         cx.notify();
+    }
+
+    fn restart_to_apply_update(&mut self, cx: &mut Context<Self>) {
+        if self.downloading_update {
+            return;
+        }
+        let Some(installer) = self.pending_installer.clone() else {
+            return;
+        };
+        if let Err(err) = self.begin_install(&installer, cx) {
+            self.update_error = Some(err);
+            cx.notify();
+        }
     }
 
     fn begin_install(
@@ -1859,8 +1870,9 @@ impl ChromaApp {
 
     fn show_update_banner(&self) -> bool {
         !self.update_banner_dismissed
-            && !self.installing_update
-            && self.update_available().is_some()
+            && (self.downloading_update
+                || self.pending_installer.is_some()
+                || self.update_available().is_some())
     }
 
     fn render_update_banner(
@@ -1873,6 +1885,8 @@ impl ChromaApp {
             .update_available()
             .unwrap_or_else(|| chromashift::updater::unavailable_check(APP_VERSION, "offline"));
         let version = check.latest_version.clone().unwrap_or_default();
+        let downloading = self.downloading_update;
+        let ready = self.pending_installer.is_some();
         let can_install = cfg!(windows)
             && check.checksum_url.is_some()
             && check
@@ -1885,6 +1899,105 @@ impl ChromaApp {
             .clone()
             .or(check.release_url.clone())
             .unwrap_or_default();
+        let status_text = if downloading {
+            tf(
+                lang,
+                "updates.downloadingBanner",
+                &[("version", version.clone())],
+            )
+        } else if ready {
+            tf(
+                lang,
+                "updates.bannerReady",
+                &[("version", version.clone())],
+            )
+        } else {
+            tf(
+                lang,
+                "updates.bannerAvailable",
+                &[("version", version.clone()), ("current", APP_VERSION.into())],
+            )
+        };
+        let status_icon = if downloading {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Spinner::new().small().color(palette.accent.into()))
+                .into_any_element()
+        } else {
+            Icon::new(if ready {
+                IconName::RotateCcw
+            } else {
+                IconName::Download
+            })
+            .with_size(px(15.))
+            .text_color(palette.accent)
+            .into_any_element()
+        };
+        let actions = if downloading {
+            div().into_any_element()
+        } else if ready {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("banner-update-later")
+                        .small()
+                        .ghost()
+                        .label(t(lang, "updates.later"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.update_banner_dismissed = true;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("banner-update-restart")
+                        .small()
+                        .primary()
+                        .icon(IconName::RotateCcw)
+                        .label(t(lang, "updates.restart"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.restart_to_apply_update(cx);
+                        })),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("banner-update-later")
+                        .small()
+                        .ghost()
+                        .label(t(lang, "updates.later"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.update_banner_dismissed = true;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("banner-update-install")
+                        .small()
+                        .primary()
+                        .icon(IconName::Download)
+                        .label(if can_install {
+                            t(lang, "updates.install")
+                        } else {
+                            t(lang, "updates.download")
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if can_install {
+                                this.start_update_install(cx);
+                            } else if is_installer_url_allowed(&release_url) {
+                                let _ = open_external_url(&release_url);
+                            }
+                        })),
+                )
+                .into_any_element()
+        };
         div()
             .w_full()
             .flex_shrink_0()
@@ -1904,58 +2017,17 @@ impl ChromaApp {
                     .items_center()
                     .gap_2()
                     .min_w_0()
-                    .child(
-                        Icon::new(IconName::Download)
-                            .with_size(px(15.))
-                            .text_color(palette.accent),
-                    )
+                    .child(status_icon)
                     .child(
                         div()
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.text)
                             .whitespace_normal()
-                            .child(tf(
-                                lang,
-                                "updates.bannerAvailable",
-                                &[("version", version), ("current", APP_VERSION.into())],
-                            )),
+                            .child(status_text),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("banner-update-later")
-                            .small()
-                            .ghost()
-                            .label(t(lang, "updates.later"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.update_banner_dismissed = true;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("banner-update-install")
-                            .small()
-                            .primary()
-                            .icon(IconName::Download)
-                            .label(if can_install {
-                                t(lang, "updates.install")
-                            } else {
-                                t(lang, "updates.download")
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if can_install {
-                                    this.start_update_install(cx);
-                                } else if is_installer_url_allowed(&release_url) {
-                                    let _ = open_external_url(&release_url);
-                                }
-                            })),
-                    ),
-            )
+            .child(actions)
     }
 
     fn render_bypass_banner(
@@ -3878,6 +3950,7 @@ impl ChromaApp {
                 palette,
                 grouped_card(palette, {
                     let status = self.update.clone();
+                    let update_ready = self.pending_installer.is_some();
                     div()
                         .p_4()
                         .flex()
@@ -3900,12 +3973,60 @@ impl ChromaApp {
                                     this.check_updates(cx);
                                 })),
                         )
-                        .when(self.installing_update, |el| {
-                            el.child(div().text_sm().child(t(lang, "updates.installing")))
+                        .when(self.downloading_update, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(Spinner::new().small().color(palette.accent.into()))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(palette.text)
+                                            .child(t(lang, "updates.installing")),
+                                    ),
+                            )
                         })
-                        .when(self.update_banner_dismissed, |el| el)
+                        .when_some(self.pending_installer.clone(), |el, _| {
+                            let version = self
+                                .update
+                                .as_ref()
+                                .and_then(|check| check.latest_version.clone())
+                                .unwrap_or_default();
+                            el.child(
+                                div()
+                                    .p_3()
+                                    .rounded(px(10.))
+                                    .bg(palette.track)
+                                    .flex()
+                                    .flex_col()
+                                    .items_start()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(palette.text)
+                                            .whitespace_normal()
+                                            .child(tf(
+                                                lang,
+                                                "updates.readyTitle",
+                                                &[("version", version)],
+                                            )),
+                                    )
+                                    .child(
+                                        Button::new("restart-update")
+                                            .primary()
+                                            .icon(IconName::RotateCcw)
+                                            .label(t(lang, "updates.restart"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.restart_to_apply_update(cx);
+                                            })),
+                                    ),
+                            )
+                        })
                         .when_some(status, |el, check| {
-                            if check.status == "available" && !self.installing_update {
+                            if check.status == "available" && !self.downloading_update && !update_ready {
                                 let can_install = cfg!(windows)
                                     && check
                                         .download_url

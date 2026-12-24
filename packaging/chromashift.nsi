@@ -87,9 +87,13 @@ Section "ChromaShift" SecMain
   ; Drop cached Explorer/taskbar icons so the new logo shows up immediately.
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 
-  ; Silent installs (in-app auto-update) relaunch the freshly installed app.
-  IfSilent +2
+  ; Silent installs (in-app update after the user confirms Restart) relaunch
+  ; the freshly installed app. Interactive installs use the Finish page checkbox.
+  IfSilent relaunch_silent
+  Goto relaunch_done
+relaunch_silent:
   Exec '"$INSTDIR\chromashift.exe"'
+relaunch_done:
 SectionEnd
 
 Section "Uninstall"
