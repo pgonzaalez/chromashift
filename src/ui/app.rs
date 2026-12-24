@@ -160,7 +160,7 @@ pub struct ChromaApp {
     checking_update: bool,
     downloading_update: bool,
     pending_installer: Option<std::path::PathBuf>,
-    update_banner_dismissed: bool,
+    dismissed_update_version: Option<String>,
     update_error: Option<String>,
     update_rx: Option<Receiver<UpdateTaskResult>>,
     last_applied: Option<(ColorAdjustments, String)>,
@@ -243,7 +243,7 @@ impl ChromaApp {
             checking_update: false,
             downloading_update: false,
             pending_installer: None,
-            update_banner_dismissed: false,
+            dismissed_update_version: None,
             update_error: None,
             update_rx: None,
             last_applied,
@@ -774,7 +774,7 @@ impl ChromaApp {
             return;
         };
         self.downloading_update = true;
-        self.update_banner_dismissed = false;
+        self.dismissed_update_version = None;
         self.update_error = None;
         cx.notify();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -812,7 +812,7 @@ impl ChromaApp {
             // The update is staged and verified. Never restart on our own:
             // the user presses "Restart to update" when they are ready.
             self.pending_installer = Some(installer);
-            self.update_banner_dismissed = false;
+            self.dismissed_update_version = None;
         }
         cx.notify();
     }
@@ -1021,9 +1021,6 @@ impl Render for ChromaApp {
                 this.handle_key(event, window, cx);
             }))
             .child(self.render_toolbar(lang, palette, compact_header, show_wordmark, cx))
-            .when(self.show_update_banner(), |el| {
-                el.child(self.render_update_banner(lang, palette, cx))
-            })
             .when(self.state.bypass, |el| {
                 el.child(self.render_bypass_banner(lang, palette, cx))
             })
@@ -1068,6 +1065,9 @@ impl Render for ChromaApp {
             })
             .when(self.session.safety.is_some(), |el| {
                 el.child(self.render_safety(lang, palette, cx))
+            })
+            .when(self.show_update_popup(), |el| {
+                el.child(self.render_update_popup(lang, palette, cx))
             })
     }
 }
@@ -1868,14 +1868,34 @@ impl ChromaApp {
             .cloned()
     }
 
-    fn show_update_banner(&self) -> bool {
-        !self.update_banner_dismissed
-            && (self.downloading_update
-                || self.pending_installer.is_some()
-                || self.update_available().is_some())
+    fn show_update_popup(&self) -> bool {
+        if self.downloading_update {
+            return true;
+        }
+        let dismissed = self.dismissed_update_version.as_deref();
+        if self.pending_installer.is_some() {
+            let version = self
+                .update
+                .as_ref()
+                .and_then(|check| check.latest_version.as_deref());
+            return dismissed.is_none() || dismissed != version;
+        }
+        match self.update_available() {
+            Some(check) => dismissed != check.latest_version.as_deref(),
+            None => false,
+        }
     }
 
-    fn render_update_banner(
+    fn dismiss_update_popup(&mut self, cx: &mut Context<Self>) {
+        let version = self
+            .update
+            .as_ref()
+            .and_then(|check| check.latest_version.clone());
+        self.dismissed_update_version = version;
+        cx.notify();
+    }
+
+    fn render_update_popup(
         &self,
         lang: AppLanguage,
         palette: Palette,
@@ -1899,62 +1919,76 @@ impl ChromaApp {
             .clone()
             .or(check.release_url.clone())
             .unwrap_or_default();
-        let status_text = if downloading {
+
+        let title = if downloading {
+            t(lang, "updates.popupDownloadingTitle")
+        } else if ready {
+            t(lang, "updates.popupReadyTitle")
+        } else {
+            t(lang, "updates.popupTitle")
+        };
+        let body_text = if downloading {
             tf(
                 lang,
-                "updates.downloadingBanner",
+                "updates.popupDownloadingBody",
                 &[("version", version.clone())],
             )
         } else if ready {
-            tf(
-                lang,
-                "updates.bannerReady",
-                &[("version", version.clone())],
-            )
+            tf(lang, "updates.readyTitle", &[("version", version.clone())])
         } else {
             tf(
                 lang,
-                "updates.bannerAvailable",
-                &[("version", version.clone()), ("current", APP_VERSION.into())],
+                "updates.popupBody",
+                &[
+                    ("version", version.clone()),
+                    ("current", APP_VERSION.into()),
+                ],
             )
         };
-        let status_icon = if downloading {
+
+        let leading: AnyElement = if downloading {
+            Spinner::new()
+                .with_size(px(22.))
+                .color(palette.accent.into())
+                .into_any_element()
+        } else {
             div()
+                .size(px(38.))
+                .rounded(px(10.))
+                .bg(palette.accent_soft)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Spinner::new().small().color(palette.accent.into()))
+                .child(
+                    Icon::new(if ready {
+                        IconName::RotateCcw
+                    } else {
+                        IconName::Download
+                    })
+                    .with_size(px(18.))
+                    .text_color(palette.accent),
+                )
                 .into_any_element()
-        } else {
-            Icon::new(if ready {
-                IconName::RotateCcw
-            } else {
-                IconName::Download
-            })
-            .with_size(px(15.))
-            .text_color(palette.accent)
-            .into_any_element()
         };
-        let actions = if downloading {
+
+        let footer: AnyElement = if downloading {
             div().into_any_element()
         } else if ready {
             div()
                 .flex()
                 .items_center()
+                .justify_end()
                 .gap_2()
                 .child(
-                    Button::new("banner-update-later")
-                        .small()
+                    Button::new("popup-update-later")
                         .ghost()
                         .label(t(lang, "updates.later"))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.update_banner_dismissed = true;
-                            cx.notify();
+                            this.dismiss_update_popup(cx);
                         })),
                 )
                 .child(
-                    Button::new("banner-update-restart")
-                        .small()
+                    Button::new("popup-update-restart")
                         .primary()
                         .icon(IconName::RotateCcw)
                         .label(t(lang, "updates.restart"))
@@ -1964,70 +1998,118 @@ impl ChromaApp {
                 )
                 .into_any_element()
         } else {
+            let install_label = if can_install {
+                t(lang, "updates.installNow")
+            } else {
+                t(lang, "updates.download")
+            };
             div()
                 .flex()
                 .items_center()
+                .justify_end()
                 .gap_2()
                 .child(
-                    Button::new("banner-update-later")
-                        .small()
+                    Button::new("popup-update-later")
                         .ghost()
                         .label(t(lang, "updates.later"))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.update_banner_dismissed = true;
-                            cx.notify();
+                            this.dismiss_update_popup(cx);
                         })),
                 )
                 .child(
-                    Button::new("banner-update-install")
-                        .small()
+                    Button::new("popup-update-install")
                         .primary()
                         .icon(IconName::Download)
-                        .label(if can_install {
-                            t(lang, "updates.install")
-                        } else {
-                            t(lang, "updates.download")
-                        })
+                        .label(install_label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if can_install {
                                 this.start_update_install(cx);
                             } else if is_installer_url_allowed(&release_url) {
                                 let _ = open_external_url(&release_url);
+                                this.dismiss_update_popup(cx);
                             }
                         })),
                 )
                 .into_any_element()
         };
+
         div()
-            .w_full()
-            .flex_shrink_0()
-            .px_4()
-            .py_2p5()
-            .bg(palette.accent_soft)
-            .border_b_1()
-            .border_color(palette.accent.opacity(0.35))
+            .absolute()
+            .inset_0()
             .flex()
-            .flex_wrap()
             .items_center()
-            .justify_between()
-            .gap_3()
+            .justify_center()
+            .px_4()
+            .bg(rgba(0x00000088))
+            .occlude()
             .child(
                 div()
+                    .w_full()
+                    .max_w(px(440.))
+                    .p_5()
+                    .rounded_xl()
+                    .bg(palette.card)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow_lg()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
-                    .child(status_icon)
+                    .flex_col()
+                    .gap_3()
                     .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.text)
-                            .whitespace_normal()
-                            .child(status_text),
-                    ),
+                        div().flex().items_start().gap_3().child(leading).child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.text)
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(palette.muted)
+                                        .whitespace_normal()
+                                        .child(body_text),
+                                ),
+                        ),
+                    )
+                    .when(!downloading && !ready, |el| {
+                        el.when_some(check.notes.clone(), |el, notes| {
+                            el.child(
+                                div()
+                                    .p_3()
+                                    .rounded(px(10.))
+                                    .bg(palette.track)
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(palette.muted)
+                                            .child(t(lang, "updates.notesTitle")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(palette.text)
+                                            .whitespace_normal()
+                                            .child(notes),
+                                    ),
+                            )
+                        })
+                    })
+                    .when_some(self.update_error.clone(), |el, error| {
+                        el.child(div().text_xs().text_color(palette.danger).child(error))
+                    })
+                    .child(footer),
             )
-            .child(actions)
     }
 
     fn render_bypass_banner(
@@ -4026,7 +4108,10 @@ impl ChromaApp {
                             )
                         })
                         .when_some(status, |el, check| {
-                            if check.status == "available" && !self.downloading_update && !update_ready {
+                            if check.status == "available"
+                                && !self.downloading_update
+                                && !update_ready
+                            {
                                 let can_install = cfg!(windows)
                                     && check
                                         .download_url
