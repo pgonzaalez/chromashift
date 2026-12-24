@@ -95,6 +95,7 @@ The interface defaults to Spanish and can be switched to English. Dark and Light
 
 - [SECURITY.md](SECURITY.md) explains how to report vulnerabilities privately and summarizes the security model.
 - [CONTRIBUTING.md](CONTRIBUTING.md) lists the required checks and project guidelines.
+- Only human contributors are credited; do not add AI/assistant co-author or generated-by attribution to commits, pull requests, or releases.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies to all community spaces.
 
 ## License
