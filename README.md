@@ -18,11 +18,12 @@ Version 0.5.0 replaces the previous Tauri / WebView / React stack with a single 
 
 ## Features
 
-- **Per-monitor LUT control.** Brightness, contrast, gamma, warmth, and independent profiles for each connected display.
+- **Per-monitor LUT control.** Brightness (Brillo), contrast (Contraste), gamma, hue (Matiz), warmth, Digital vibrance, and independent profiles for each connected display.
 - **RGB gain and live curve.** Per-channel gain from 50% to 120%, plus a GPU-painted transfer curve that uses the same math as the gamma engine.
 - **Live preview and apply.** Sliders and presets preview on the monitor immediately. Confirm saves the look; Discard restores the previous color.
 - **15-second safety revert.** Extreme settings open a keep-or-revert countdown so a bad look cannot leave the screen unreadable.
-- **Presets and custom profiles.** Built-in Neutral, Gaming / FPS, Night / Reading, and Cinema profiles, plus create, edit, rename, recolor, duplicate, update, and delete for custom looks. Every custom profile can be bound to a keyboard shortcut and appears in the tray menu.
+- **Presets and custom profiles.** Built-in Neutral, Gaming / FPS, Night / Reading, and Cinema profiles, plus create, edit, rename, recolor, duplicate, update, and delete for custom looks. Every custom profile can be bound to a shortcut and appears in the tray menu.
+- **Any key or mouse button shortcuts.** Bind any keyboard key (with or without modifiers) or mouse button to a profile or action.
 - **JSON import and export.** Back up profiles, monitor assignments, per-app rules, and the Day/Night schedule.
 - **Day/Night schedule.** Optional automatic switching, including overnight windows that wrap past midnight.
 - **System tray.** Quick profile switching, pause/resume, emergency reset, show/hide, and quit.
@@ -36,7 +37,7 @@ Download the latest Windows installer from GitHub Releases:
 
 **[ChromaShift latest release](https://github.com/pgonzaalez/chromashift/releases/latest)**
 
-The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.9.4_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, writes `GdiIcmGammaRange` when privileges allow, and does not require a separate runtime. Every release also publishes a matching `.sha256` checksum, which the in-app updater verifies before installing.
+The installer is named `ChromaShift_<version>_x64-setup.exe` (for example `ChromaShift_0.10.0_x64-setup.exe`). It installs per user, adds Start Menu and desktop shortcuts, writes `GdiIcmGammaRange` when privileges allow, and does not require a separate runtime. Every release also publishes a matching `.sha256` checksum, which the in-app updater verifies before installing.
 
 ### Build from source
 
@@ -65,7 +66,7 @@ cargo fmt --all -- --check
 | Application | Pure Rust, GPUI Kit 1.0 (`gpui` 0.3) |
 | Color engine | Win32 `SetDeviceGammaRamp` / `GetDeviceGammaRamp`, with Magnification API fallback |
 | GPU saturation | NVIDIA NVAPI and AMD ADL, loaded at runtime |
-| Tray and shortcuts | `tray-icon` and `global-hotkey` |
+| Tray and shortcuts | `tray-icon`, `global-hotkey`, and a Windows low-level keyboard/mouse input hook |
 | Persistence | JSON in `%APPDATA%\com.chromashift.app\chromashift.json` |
 | Installer | NSIS, `ChromaShift_${VERSION}_x64-setup.exe` |
 

@@ -14,6 +14,9 @@ pub struct ColorAdjustments {
     pub gamma_b: f32,
     pub per_channel_gamma: bool,
     pub temperature: u32,
+    /// Hue rotation in degrees, from -180 to 180.
+    #[serde(default)]
+    pub hue: f32,
     pub vibrance: f32,
     #[serde(default = "default_gain")]
     pub gain_r: f32,
@@ -38,6 +41,7 @@ impl Default for ColorAdjustments {
             gamma_b: 1.0,
             per_channel_gamma: false,
             temperature: DEFAULT_TEMPERATURE_K,
+            hue: 0.0,
             vibrance: 0.0,
             gain_r: 1.0,
             gain_g: 1.0,
@@ -55,6 +59,7 @@ impl ColorAdjustments {
         self.gamma_g = self.gamma_g.clamp(0.4, 2.8);
         self.gamma_b = self.gamma_b.clamp(0.4, 2.8);
         self.temperature = self.temperature.clamp(1000, 10000);
+        self.hue = self.hue.clamp(-180.0, 180.0);
         self.vibrance = self.vibrance.clamp(0.0, 100.0);
         self.gain_r = self.gain_r.clamp(0.50, 1.20);
         self.gain_g = self.gain_g.clamp(0.50, 1.20);

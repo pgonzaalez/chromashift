@@ -51,9 +51,30 @@ pub fn adjustments_to_matrix(adjustments: &ColorAdjustments) -> MagColorMatrix {
     let scale_g = adj.brightness * adj.gain_g * tint_g;
     let scale_b = adj.brightness * adj.gain_b * tint_b;
 
-    let mut matrix = saturation_matrix(saturation);
+    let mut matrix = hue_rotation_matrix(adj.hue);
+    matrix = multiply(&matrix, &saturation_matrix(saturation));
     matrix = multiply(&matrix, &contrast_matrix(adj.contrast));
     matrix = multiply(&matrix, &scale_matrix(scale_r, scale_g, scale_b));
+    matrix
+}
+
+/// Pure hue rotation as a 5×5 color matrix, in degrees.
+///
+/// Uses the same linear-RGB matrix as CSS/SVG `hue-rotate`, expressed in
+/// ChromaShift's row-vector convention: `out[j] = sum_i in[i] * m[i][j]`.
+pub fn hue_rotation_matrix(degrees: f32) -> MagColorMatrix {
+    let radians = degrees.to_radians();
+    let (sin, cos) = radians.sin_cos();
+    let mut matrix = identity_matrix();
+    matrix[0][0] = 0.213 + cos * 0.787 - sin * 0.213;
+    matrix[0][1] = 0.213 - cos * 0.213 + sin * 0.143;
+    matrix[0][2] = 0.213 - cos * 0.213 - sin * 0.787;
+    matrix[1][0] = 0.715 - cos * 0.715 - sin * 0.715;
+    matrix[1][1] = 0.715 + cos * 0.285 + sin * 0.140;
+    matrix[1][2] = 0.715 - cos * 0.715 + sin * 0.715;
+    matrix[2][0] = 0.072 - cos * 0.072 + sin * 0.928;
+    matrix[2][1] = 0.072 - cos * 0.072 - sin * 0.283;
+    matrix[2][2] = 0.072 + cos * 0.928 + sin * 0.072;
     matrix
 }
 
@@ -74,6 +95,7 @@ fn is_neutral_matrix_adjustments(adj: &ColorAdjustments) -> bool {
     (adj.brightness - 1.0).abs() < f32::EPSILON
         && (adj.contrast - 1.0).abs() < f32::EPSILON
         && adj.temperature == crate::models::DEFAULT_TEMPERATURE_K
+        && adj.hue.abs() < f32::EPSILON
         && adj.vibrance.abs() < f32::EPSILON
         && (adj.gain_r - 1.0).abs() < f32::EPSILON
         && (adj.gain_g - 1.0).abs() < f32::EPSILON
@@ -212,6 +234,38 @@ mod tests {
         assert_near(gray_out[1], 0.5, "gray g");
         let spread = |rgb: [f32; 3]| (rgb[0] - rgb[1]).abs() + (rgb[1] - rgb[2]).abs();
         assert!(spread(boosted) > spread(neutral));
+    }
+
+    #[test]
+    fn hue_rotation_shifts_primaries() {
+        let neutral = apply_matrix(
+            &adjustments_to_matrix(&ColorAdjustments::default()),
+            [1.0, 0.0, 0.0],
+        );
+        assert_near(neutral[0], 1.0, "neutral red");
+        assert_near(neutral[1], 0.0, "neutral green");
+
+        let rotated = apply_matrix(
+            &adjustments_to_matrix(&ColorAdjustments {
+                hue: 120.0,
+                ..ColorAdjustments::default()
+            }),
+            [1.0, 0.0, 0.0],
+        );
+        assert!(
+            rotated[1] > rotated[0],
+            "red should move toward green: {rotated:?}"
+        );
+        assert!(rotated[1] > 0.2);
+
+        let back = apply_matrix(&hue_rotation_matrix(120.0), [0.0, 1.0, 0.0]);
+        assert!(back[2] > back[1], "green should move toward blue: {back:?}");
+    }
+
+    #[test]
+    fn zero_hue_is_identity() {
+        let matrix = hue_rotation_matrix(0.0);
+        assert!(is_identity_matrix(&matrix));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "chromashift"
-version = "0.9.4"
+version = "0.10.0"
 description = "Native per-monitor Windows color control with a GPU-rendered GPUI interface"
 authors = ["ChromaShift"]
 edition = "2021"
@@ -37,6 +37,7 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_UI_ColorSystem",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Accessibility",
   "Win32_System_Threading",

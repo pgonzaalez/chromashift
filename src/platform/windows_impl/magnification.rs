@@ -1,5 +1,7 @@
 use crate::crashlog::log_error;
-use crate::mag_effect::{adjustments_to_matrix, identity_matrix, MagColorMatrix};
+use crate::mag_effect::{
+    adjustments_to_matrix, hue_rotation_matrix, identity_matrix, MagColorMatrix,
+};
 use crate::models::ColorAdjustments;
 use libloading::Library;
 use parking_lot::Mutex;
@@ -53,6 +55,12 @@ impl MagnificationBackend {
 
     pub fn apply_adjustments(&mut self, adjustments: &ColorAdjustments) -> Result<(), String> {
         set_matrix(&adjustments_to_matrix(adjustments))
+    }
+
+    /// Apply only a hue rotation. Used alongside the gamma ramp on SDR
+    /// desktops, where per-channel LUTs cannot mix color channels.
+    pub fn apply_hue(&mut self, degrees: f32) -> Result<(), String> {
+        set_matrix(&hue_rotation_matrix(degrees))
     }
 
     pub fn reset_identity(&mut self) -> Result<(), String> {

@@ -34,6 +34,7 @@ pub struct WindowsGammaController {
     target_id: String,
     magnification: MagnificationBackend,
     backend: ColorBackend,
+    hue_overlay_active: bool,
 }
 
 #[derive(Clone)]
@@ -57,6 +58,7 @@ impl WindowsGammaController {
             target_id: String::new(),
             magnification: MagnificationBackend::acquire(),
             backend: ColorBackend::GammaRamp,
+            hue_overlay_active: false,
         };
         controller.refresh_displays();
         controller.target_id = controller.resolved_target();
@@ -107,6 +109,7 @@ impl WindowsGammaController {
             .unwrap_or_else(identity_ramp);
         let gamma_result = write_ramp(device, &ramp);
         let mag_result = self.magnification.reset_identity();
+        self.hue_overlay_active = false;
         match (gamma_result, mag_result) {
             (Ok(()), _) => Ok(()),
             (Err(_), Ok(())) if self.magnification.available() => Ok(()),
@@ -124,6 +127,7 @@ impl WindowsGammaController {
         if acm_or_hdr && self.magnification.available() {
             let _ = write_ramp(device, &identity_ramp());
             self.magnification.apply_adjustments(adjustments)?;
+            self.hue_overlay_active = false;
             self.backend = ColorBackend::Magnification;
             return Ok(());
         }
@@ -132,8 +136,10 @@ impl WindowsGammaController {
             Ok(()) => {
                 if self.backend == ColorBackend::Magnification {
                     let _ = self.magnification.reset_identity();
+                    self.hue_overlay_active = false;
                 }
                 self.backend = ColorBackend::GammaRamp;
+                self.apply_hue_overlay(adjustments.hue)?;
                 Ok(())
             }
             Err(gamma_err) => {
@@ -142,6 +148,7 @@ impl WindowsGammaController {
                 ));
                 if self.magnification.available() {
                     self.magnification.apply_adjustments(adjustments)?;
+                    self.hue_overlay_active = false;
                     self.backend = ColorBackend::Magnification;
                     Ok(())
                 } else {
@@ -150,6 +157,23 @@ impl WindowsGammaController {
                 }
             }
         }
+    }
+
+    /// A gamma ramp can only transform each channel on its own, so hue
+    /// rotation is layered on with the Magnification color matrix. The
+    /// matrix is global to the desktop, which matches how the existing
+    /// Magnification fallback already behaves.
+    fn apply_hue_overlay(&mut self, hue: f32) -> Result<(), String> {
+        if hue.abs() < 0.05 {
+            if self.hue_overlay_active {
+                let _ = self.magnification.reset_identity();
+                self.hue_overlay_active = false;
+            }
+            return Ok(());
+        }
+        self.magnification.apply_hue(hue)?;
+        self.hue_overlay_active = true;
+        Ok(())
     }
 }
 
@@ -227,6 +251,7 @@ impl GammaController for WindowsGammaController {
 
     fn restore(&mut self) -> Result<(), String> {
         let mag_result = self.magnification.reset_identity();
+        self.hue_overlay_active = false;
         if self.originals.is_empty() {
             return self.apply_ramp(&identity_ramp()).or(mag_result);
         }

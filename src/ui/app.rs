@@ -5,6 +5,8 @@ use crate::ui::theme::{
 use chromashift::autostart::apply_autostart;
 use chromashift::backup::{export_backup, parse_backup};
 use chromashift::engine::Engine;
+#[cfg(windows)]
+use chromashift::hotkeys::HotkeyCaptureEvent;
 use chromashift::hotkeys::{format_accelerator, keycap_labels, HotkeyService};
 use chromashift::i18n::{localized_profile_name, t, tf};
 use chromashift::models::{
@@ -130,6 +132,7 @@ struct SliderBank {
     contrast: Entity<SliderState>,
     gamma: Entity<SliderState>,
     temperature: Entity<SliderState>,
+    hue: Entity<SliderState>,
     vibrance: Entity<SliderState>,
     gain_r: Entity<SliderState>,
     gain_g: Entity<SliderState>,
@@ -263,11 +266,12 @@ impl ChromaApp {
     }
 
     fn bind_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pairs: [(Entity<SliderState>, SliderField); 11] = [
+        let pairs: [(Entity<SliderState>, SliderField); 12] = [
             (self.sliders.brightness.clone(), SliderField::Brightness),
             (self.sliders.contrast.clone(), SliderField::Contrast),
             (self.sliders.gamma.clone(), SliderField::Gamma),
             (self.sliders.temperature.clone(), SliderField::Temperature),
+            (self.sliders.hue.clone(), SliderField::Hue),
             (self.sliders.vibrance.clone(), SliderField::Vibrance),
             (self.sliders.gain_r.clone(), SliderField::GainR),
             (self.sliders.gain_g.clone(), SliderField::GainG),
@@ -291,7 +295,7 @@ impl ChromaApp {
     }
 
     fn bind_profile_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pairs: [(Entity<SliderState>, SliderField); 11] = [
+        let pairs: [(Entity<SliderState>, SliderField); 12] = [
             (
                 self.profile_sliders.brightness.clone(),
                 SliderField::Brightness,
@@ -302,6 +306,7 @@ impl ChromaApp {
                 self.profile_sliders.temperature.clone(),
                 SliderField::Temperature,
             ),
+            (self.profile_sliders.hue.clone(), SliderField::Hue),
             (self.profile_sliders.vibrance.clone(), SliderField::Vibrance),
             (self.profile_sliders.gain_r.clone(), SliderField::GainR),
             (self.profile_sliders.gain_g.clone(), SliderField::GainG),
@@ -337,6 +342,7 @@ impl ChromaApp {
             SliderField::Contrast => next.contrast = value / 100.0,
             SliderField::Gamma => next.gamma = value / 100.0,
             SliderField::Temperature => next.temperature = value.round() as u32,
+            SliderField::Hue => next.hue = value,
             SliderField::Vibrance => next.vibrance = value,
             SliderField::GainR => next.gain_r = value / 100.0,
             SliderField::GainG => next.gain_g = value / 100.0,
@@ -383,6 +389,7 @@ impl ChromaApp {
             window,
             cx,
         );
+        set_slider(&self.profile_sliders.hue, draft.hue, window, cx);
         set_slider(&self.profile_sliders.vibrance, draft.vibrance, window, cx);
         set_slider(
             &self.profile_sliders.gain_r,
@@ -458,6 +465,9 @@ impl ChromaApp {
         }
         let _ = self.engine.tick_schedule();
         self.update_hotkey_suspension();
+        if self.recording_hotkey.is_none() {
+            self.hotkeys.end_capture();
+        }
         if self.hotkeys_suspended {
             self.hotkeys.discard_pending();
         } else if self.hotkeys.poll(&self.engine) {
@@ -547,6 +557,7 @@ impl ChromaApp {
             SliderField::Contrast => next.contrast = value / 100.0,
             SliderField::Gamma => next.gamma = value / 100.0,
             SliderField::Temperature => next.temperature = value.round() as u32,
+            SliderField::Hue => next.hue = value,
             SliderField::Vibrance => next.vibrance = value,
             SliderField::GainR => next.gain_r = value / 100.0,
             SliderField::GainG => next.gain_g = value / 100.0,
@@ -617,6 +628,7 @@ impl ChromaApp {
             window,
             cx,
         );
+        set_slider(&self.sliders.hue, draft.hue, window, cx);
         set_slider(&self.sliders.vibrance, draft.vibrance, window, cx);
         set_slider(&self.sliders.gain_r, draft.gain_r * 100.0, window, cx);
         set_slider(&self.sliders.gain_g, draft.gain_g * 100.0, window, cx);
@@ -896,6 +908,7 @@ impl SliderBank {
             contrast: slider(cx, 40.0, 180.0, adjustments.contrast * 100.0, 1.0),
             gamma: slider(cx, 40.0, 280.0, adjustments.gamma * 100.0, 1.0),
             temperature: slider(cx, 1000.0, 10000.0, adjustments.temperature as f32, 50.0),
+            hue: slider(cx, -180.0, 180.0, adjustments.hue, 1.0),
             vibrance: slider(cx, 0.0, 100.0, adjustments.vibrance, 1.0),
             gain_r: slider(cx, 50.0, 120.0, adjustments.gain_r * 100.0, 1.0),
             gain_g: slider(cx, 50.0, 120.0, adjustments.gain_g * 100.0, 1.0),
@@ -935,6 +948,7 @@ enum SliderField {
     Contrast,
     Gamma,
     Temperature,
+    Hue,
     Vibrance,
     GainR,
     GainG,
@@ -1020,6 +1034,36 @@ impl Render for ChromaApp {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.handle_key(event, window, cx);
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.capture_hotkey_mouse(event, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.capture_hotkey_mouse(event, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.capture_hotkey_mouse(event, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.capture_hotkey_mouse(event, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.capture_hotkey_mouse(event, window, cx);
+                }),
+            )
             .child(self.render_toolbar(lang, palette, compact_header, show_wordmark, cx))
             .when(self.state.bypass, |el| {
                 el.child(self.render_bypass_banner(lang, palette, cx))
@@ -1214,6 +1258,7 @@ impl ChromaApp {
                                 this.session.view = view;
                                 if view != View::Keys {
                                     this.recording_hotkey = None;
+                                    this.hotkeys.end_capture();
                                 }
                                 this.update_hotkey_suspension();
                                 cx.notify();
@@ -1750,19 +1795,27 @@ impl ChromaApp {
                 ))
                 .child(hairline(palette))
                 .child(slider_row(
-                    t(lang, "color.temperature"),
-                    format!("{} K", draft.temperature),
-                    &self.sliders.temperature,
-                    palette,
-                    temperature_fill(draft.temperature),
-                ))
-                .child(hairline(palette))
-                .child(slider_row(
                     t(lang, "color.vibrance"),
                     format!("{:.0}%", draft.vibrance),
                     &self.sliders.vibrance,
                     palette,
                     palette.fill,
+                ))
+                .child(hairline(palette))
+                .child(slider_row(
+                    t(lang, "color.hue"),
+                    format_hue(draft.hue),
+                    &self.sliders.hue,
+                    palette,
+                    palette.fill,
+                ))
+                .child(hairline(palette))
+                .child(slider_row(
+                    t(lang, "color.temperature"),
+                    format!("{} K", draft.temperature),
+                    &self.sliders.temperature,
+                    palette,
+                    temperature_fill(draft.temperature),
                 ))
                 .child(hairline(palette))
                 .child(
@@ -2529,19 +2582,27 @@ impl ChromaApp {
                             ))
                             .child(hairline(palette))
                             .child(slider_row(
-                                t(lang, "color.temperature"),
-                                format!("{} K", draft.temperature),
-                                &self.profile_sliders.temperature,
-                                palette,
-                                temperature_fill(draft.temperature),
-                            ))
-                            .child(hairline(palette))
-                            .child(slider_row(
                                 t(lang, "color.vibrance"),
                                 format!("{:.0}%", draft.vibrance),
                                 &self.profile_sliders.vibrance,
                                 palette,
                                 palette.fill,
+                            ))
+                            .child(hairline(palette))
+                            .child(slider_row(
+                                t(lang, "color.hue"),
+                                format_hue(draft.hue),
+                                &self.profile_sliders.hue,
+                                palette,
+                                palette.fill,
+                            ))
+                            .child(hairline(palette))
+                            .child(slider_row(
+                                t(lang, "color.temperature"),
+                                format!("{} K", draft.temperature),
+                                &self.profile_sliders.temperature,
+                                palette,
+                                temperature_fill(draft.temperature),
                             ))
                             .child(hairline(palette))
                             .child(
@@ -3123,6 +3184,67 @@ impl ChromaApp {
             ))
     }
 
+    fn cancel_hotkey_capture(&mut self, cx: &mut Context<Self>) {
+        self.recording_hotkey = None;
+        self.hotkeys.end_capture();
+        cx.notify();
+    }
+
+    fn begin_hotkey_recording(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.recording_hotkey = Some(id.clone());
+        self.hotkeys.begin_capture();
+        window.focus(&self.focus_handle, cx);
+        #[cfg(windows)]
+        self.spawn_hook_capture_poll(id, window, cx);
+        cx.notify();
+    }
+
+    #[cfg(windows)]
+    fn spawn_hook_capture_poll(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(25))
+                .await;
+            let done = cx
+                .update(|window, app_cx| {
+                    let Some(this) = this.upgrade() else {
+                        return true;
+                    };
+                    this.update(app_cx, |app, cx| {
+                        if app.recording_hotkey.as_deref() != Some(id.as_str()) {
+                            return true;
+                        }
+                        match app.hotkeys.take_capture() {
+                            Some(HotkeyCaptureEvent::Cancel) => {
+                                app.cancel_hotkey_capture(cx);
+                                true
+                            }
+                            Some(HotkeyCaptureEvent::Key { modifiers, key }) => {
+                                let Some(accelerator) = format_accelerator(
+                                    modifiers.control,
+                                    modifiers.alt,
+                                    modifiers.shift,
+                                    modifiers.platform,
+                                    &key,
+                                ) else {
+                                    app.hotkeys.begin_capture();
+                                    return false;
+                                };
+                                app.apply_recorded_hotkey(&id, accelerator, window, cx)
+                            }
+                            None => false,
+                        }
+                    })
+                })
+                .unwrap_or(true);
+            if done {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(not(windows))]
     fn capture_hotkey(
         &mut self,
         event: &KeyDownEvent,
@@ -3134,22 +3256,76 @@ impl ChromaApp {
         };
         let key = event.keystroke.key.as_str();
         if key.eq_ignore_ascii_case("escape") {
-            self.recording_hotkey = None;
-            cx.notify();
+            self.cancel_hotkey_capture(cx);
             return;
         }
         let mods = event.keystroke.modifiers;
-        let Some(accelerator) =
+        if let Some(accelerator) =
             format_accelerator(mods.control, mods.alt, mods.shift, mods.platform, key)
-        else {
+        {
+            self.apply_recorded_hotkey(&binding_id, accelerator, window, cx);
+        }
+    }
+
+    /// On Windows the low-level hook captures keys by virtual-key code, so
+    /// layout-specific characters still map to the physical key. GPUI only
+    /// needs to handle Esc immediately.
+    #[cfg(windows)]
+    fn capture_hotkey(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recording_hotkey.is_none() {
+            return;
+        }
+        if event.keystroke.key.eq_ignore_ascii_case("escape") {
+            self.cancel_hotkey_capture(cx);
+        }
+    }
+
+    fn capture_hotkey_mouse(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(binding_id) = self.recording_hotkey.clone() else {
             return;
         };
+        let key = match event.button {
+            MouseButton::Left => "MouseLeft",
+            MouseButton::Right => "MouseRight",
+            MouseButton::Middle => "MouseMiddle",
+            MouseButton::Navigate(NavigationDirection::Back) => "MouseBack",
+            MouseButton::Navigate(NavigationDirection::Forward) => "MouseForward",
+        };
+        let mods = event.modifiers;
+        if let Some(accelerator) =
+            format_accelerator(mods.control, mods.alt, mods.shift, mods.platform, key)
+        {
+            self.apply_recorded_hotkey(&binding_id, accelerator, window, cx);
+        }
+    }
+
+    /// Returns true when recording finished (saved or errored), false when the
+    /// recording stays active because the combination is a duplicate.
+    fn apply_recorded_hotkey(
+        &mut self,
+        binding_id: &str,
+        accelerator: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let duplicate = self.state.config.hotkeys.iter().any(|binding| {
             binding.id != binding_id && binding.accelerator.eq_ignore_ascii_case(&accelerator)
         });
         if duplicate {
             window.push_notification(t(self.lang(), "hotkeys.duplicate").to_string(), cx);
-            return;
+            self.hotkeys.begin_capture();
+            cx.notify();
+            return false;
         }
         let mut config = self.state.config.clone();
         if let Some(binding) = config
@@ -3166,7 +3342,9 @@ impl ChromaApp {
             window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
         }
         self.recording_hotkey = None;
+        self.hotkeys.end_capture();
         cx.notify();
+        true
     }
 
     fn add_hotkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3193,9 +3371,7 @@ impl ChromaApp {
         if !self.persist(config) {
             window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
         }
-        self.recording_hotkey = Some(id);
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
+        self.begin_hotkey_recording(id, window, cx);
     }
 
     fn remove_hotkey(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3207,6 +3383,7 @@ impl ChromaApp {
         }
         if self.recording_hotkey.as_deref() == Some(id) {
             self.recording_hotkey = None;
+            self.hotkeys.end_capture();
         }
         if !self.persist(config) {
             window.push_notification(t(self.lang(), "toast.error").to_string(), cx);
@@ -3601,12 +3778,19 @@ impl ChromaApp {
                                     .child(t(lang, "hotkeys.recording")),
                             ),
                     )
-                    .child(chip_button(
+                    .child(chip_button_press(
                         stop_id,
                         t(lang, "hotkeys.stop"),
                         palette,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.recording_hotkey = None;
+                            this.hotkeys.end_capture();
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
                         cx.listener(|this, _, _, cx| {
                             this.recording_hotkey = None;
+                            this.hotkeys.end_capture();
                             cx.notify();
                         }),
                     ))
@@ -3618,9 +3802,7 @@ impl ChromaApp {
                         action_label,
                         palette,
                         cx.listener(move |this, _, window, cx| {
-                            this.recording_hotkey = Some(record_id.clone());
-                            window.focus(&this.focus_handle, cx);
-                            cx.notify();
+                            this.begin_hotkey_recording(record_id.clone(), window, cx);
                         }),
                     ))
                 })
@@ -4298,6 +4480,15 @@ fn color_presets() -> [(&'static str, ColorAdjustments, Rgba); 4] {
     ]
 }
 
+fn format_hue(degrees: f32) -> String {
+    let rounded = degrees.round() as i32;
+    if rounded == 0 {
+        "0°".to_string()
+    } else {
+        format!("{rounded:+}°")
+    }
+}
+
 fn temperature_fill(kelvin: u32) -> Rgba {
     let t = ((kelvin.saturating_sub(1000)) as f32 / 9000.0).clamp(0.0, 1.0);
     let warm = rgb(0xFF9F0A);
@@ -4631,6 +4822,40 @@ fn field_label(label: impl Into<SharedString>, palette: Palette) -> impl IntoEle
         .text_color(palette.muted)
         .whitespace_nowrap()
         .child(label.into())
+}
+
+fn chip_button_press(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    palette: Palette,
+    on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .h(px(26.))
+        .px_2p5()
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .cursor_pointer()
+        .bg(palette.card_alt)
+        .border_1()
+        .border_color(palette.border)
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.text)
+        .whitespace_nowrap()
+        .hover(|style| {
+            style
+                .bg(palette.segment)
+                .border_color(palette.segment_border)
+        })
+        .child(label.into())
+        .on_mouse_down(MouseButton::Left, on_press)
+        .on_click(on_click)
 }
 
 fn chip_button(

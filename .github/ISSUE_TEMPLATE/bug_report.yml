@@ -10,8 +10,8 @@ body:
     id: version
     attributes:
       label: ChromaShift version
-      description: Shown in the window title (for example 0.9.4).
-      placeholder: "0.9.4"
+      description: Shown in the window title (for example 0.10.0).
+      placeholder: "0.10.0"
     validations:
       required: true
   - type: dropdown

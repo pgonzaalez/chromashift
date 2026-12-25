@@ -6,6 +6,8 @@ pub mod crashlog;
 pub mod displays;
 pub mod engine;
 pub mod hotkeys;
+#[cfg(windows)]
+mod hotkeys_win;
 pub mod i18n;
 pub mod instance;
 pub mod lut;
